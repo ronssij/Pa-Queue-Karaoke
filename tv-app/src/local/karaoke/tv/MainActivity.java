@@ -33,6 +33,8 @@ import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.URL;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Shows the Mac's TV page. Everything about the queue lives on the Mac; this app
@@ -41,6 +43,7 @@ import java.net.URL;
 public class MainActivity extends Activity {
     private static final String TAG = "karaoke";
     private static final int CHECK_MS = 3000;
+    private static final int HELP_AFTER_MS = 5000;
 
     private static Tunnel tunnel; // shared, because a restarted screen can overlap the old one
 
@@ -50,9 +53,17 @@ public class MainActivity extends Activity {
     private NsdManager.DiscoveryListener discovery;
     private WebView web;
     private View search;
+    private TextView title;
+    private View help;
     private TextView message;
+    private final Runnable showHelp = () -> {
+        title.setText("Looking for karaoke");
+        help.setVisibility(View.VISIBLE);
+        help.requestFocus();
+    };
 
-    private volatile String found;  // last address announced by a Mac, or typed
+    // Announced or typed addresses, newest first. All are tried: one may be a computer that has since left.
+    private final List<String> found = new CopyOnWriteArrayList<>();
     private volatile String loaded; // address whose TV page is on screen
     private String page = "";       // the same Mac, as the web view reaches it
     private volatile Thread checker;
@@ -95,6 +106,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        ui.removeCallbacks(showHelp);
         web.destroy();
         super.onDestroy();
     }
@@ -118,11 +130,15 @@ public class MainActivity extends Activity {
     private void keepConnected() {
         while (checker == Thread.currentThread()) {
             String current = loaded != null ? loaded : prefs.getString("server", null);
-            String other = found;
-            String next = answers(current) ? current : answers(other) ? other : null;
+            String next = answers(current) ? current : firstAnswering(found);
             if (next != null && !next.equals(loaded)) ui.post(() -> open(next));
             try { Thread.sleep(CHECK_MS); } catch (InterruptedException e) { return; }
         }
+    }
+
+    private static String firstAnswering(List<String> servers) {
+        for (String server : servers) if (answers(server)) return server;
+        return null;
     }
 
     private static boolean answers(String server) {
@@ -158,7 +174,7 @@ public class MainActivity extends Activity {
             @Override public void onServiceResolved(NsdServiceInfo info) {
                 Log.i(TAG, "found " + info.getHost() + " port " + info.getPort());
                 if (info.getHost() instanceof Inet4Address) {
-                    found = "http://" + info.getHost().getHostAddress() + ":" + info.getPort();
+                    found.add(0, "http://" + info.getHost().getHostAddress() + ":" + info.getPort());
                 }
             }
             @Override public void onResolveFailed(NsdServiceInfo info, int error) {
@@ -174,6 +190,7 @@ public class MainActivity extends Activity {
         if (isDestroyed() || server.equals(loaded)) return;
         Log.i(TAG, "opening " + server);
         loaded = server;
+        ui.removeCallbacks(showHelp);
         prefs.edit().putString("server", server).apply();
         page = throughTunnel(server);
         web.loadUrl(page + "/tv");
@@ -198,7 +215,11 @@ public class MainActivity extends Activity {
         loaded = null;
         web.setVisibility(View.INVISIBLE);
         search.setVisibility(View.VISIBLE);
-        search.requestFocus();
+        // Karaoke usually answers within a second or two, so the help waits.
+        title.setText("Pa Queue ka?");
+        help.setVisibility(View.GONE);
+        ui.removeCallbacks(showHelp);
+        ui.postDelayed(showHelp, HELP_AFTER_MS);
     }
 
     private WebView webView() {
@@ -239,8 +260,13 @@ public class MainActivity extends Activity {
         box.setGravity(Gravity.CENTER);
         box.setPadding(96, 48, 96, 48);
         box.setBackgroundColor(Color.rgb(0x12, 0x26, 0xd4));
-        box.addView(text("Looking for karaoke", 40));
-        box.addView(text("Open karaoke on the computer. The TV and the computer need the same Wi-Fi.", 20));
+        title = text("", 40);
+        box.addView(title);
+
+        LinearLayout more = new LinearLayout(this);
+        more.setOrientation(LinearLayout.VERTICAL);
+        more.setGravity(Gravity.CENTER);
+        more.addView(text("Open karaoke on the computer. The TV and the computer need the same Wi-Fi.", 20));
 
         EditText address = new EditText(this);
         address.setHint("Or type the address, like 192.168.1.20:3000");
@@ -253,13 +279,16 @@ public class MainActivity extends Activity {
         address.setOnEditorActionListener((view, action, event) -> {
             Uri typed = Uri.parse("http://" + view.getText().toString().trim().replaceFirst("^https?://", ""));
             if (typed.getHost() == null || typed.getHost().isEmpty()) return false;
-            found = "http://" + typed.getHost() + ":" + (typed.getPort() > 0 ? typed.getPort() : 3000);
-            message.setText("Trying " + found.replace("http://", "") + ". If nothing happens, check the address.");
+            String server = "http://" + typed.getHost() + ":" + (typed.getPort() > 0 ? typed.getPort() : 3000);
+            found.add(0, server);
+            message.setText("Trying " + server.replace("http://", "") + ". If nothing happens, check the address.");
             return false; // lets the keyboard close
         });
-        box.addView(address, new LinearLayout.LayoutParams(900, LinearLayout.LayoutParams.WRAP_CONTENT));
+        more.addView(address, new LinearLayout.LayoutParams(900, LinearLayout.LayoutParams.WRAP_CONTENT));
         message = text("", 18);
-        box.addView(message);
+        more.addView(message);
+        help = more;
+        box.addView(help);
         return box;
     }
 
