@@ -24,7 +24,7 @@ The apps are not signed, so the computer warns the first time:
 2. Put the TV app on the TV (below), open it and type the TV code from Admin. No TV? Use the menu Karaoke, Karaoke screen on the laptop.
 3. Guests join the same Wi-Fi and scan the QR code on the screen.
 
-Closing the windows leaves karaoke running. Use the microphone icon in the Mac menu bar, or the icon in the Windows tray, to see the
+Closing the windows leaves karaoke running. Use the PQ icon in the Mac menu bar or the Windows tray to see the
 current song and the next 10, open the windows again or quit.
 
 Keys on the laptop's karaoke screen: Enter pauses or resumes, Down then Enter skips, Esc goes back to the full song and then leaves full
