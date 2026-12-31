@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pa Queue ka? TV</title>
+<meta name="theme-color" content="#1226d4">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kanit:ital,wght@0,500;0,700;1,800&display=swap">
+<link rel="stylesheet" href="/style.css">
+<style>
+  /* A 16:9 video at 75% leaves an L of space on a 16:9 screen: reserved songs at the side, singer below. */
+  :root { --u: min(1vw, 1.7778vh); }
+  body {
+    height: 100vh; overflow: hidden; font-size: calc(var(--u) * 1.5);
+    display: grid; grid-template: calc(var(--u) * 42.2) 1fr / calc(var(--u) * 75) 1fr;
+  }
+  /* While someone sings the video has the whole TV. Nothing is laid over it, so no lyric is covered.
+     The welcome screen has the whole TV too. */
+  body.alone { grid-template-columns: 100%; }
+  body.full { grid-template: 100% / 100%; }
+  .alone aside, .full aside, .full footer { display: none; }
+
+  #stage { position: relative; background: #000; min-width: 0; }
+  #player, #player iframe { width: 100%; height: 100%; display: block; }
+  #cover {
+    position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center;
+    gap: calc(var(--u) * 1.6); padding: calc(var(--u) * 4); background: linear-gradient(var(--blue), var(--navy));
+  }
+  #headline { font-size: calc(var(--u) * 7.5); }
+  .error #headline { font-size: calc(var(--u) * 4.4); }
+  .full #headline { font-size: calc(var(--u) * 10); }
+  #detail { max-width: 27em; font-size: calc(var(--u) * 2.2); }
+  .full #detail { font-size: calc(var(--u) * 2.9); }
+  #qr { width: calc(var(--u) * 24); border-radius: calc(var(--u) * 1); }
+  #count { font-size: calc(var(--u) * 17); }
+  #start { font-size: calc(var(--u) * 2.4); padding: .6em 1.4em; margin-top: calc(var(--u) * 1); }
+
+  aside { display: flex; flex-direction: column; gap: calc(var(--u) * 1); min-width: 0; min-height: 0; padding: calc(var(--u) * 1.5); }
+  h2 { font-size: calc(var(--u) * 2.1); font-weight: 700; line-height: 1.1; color: var(--yellow); }
+  #queue { flex: 1; min-height: 0; overflow: hidden; display: grid; align-content: start; gap: calc(var(--u) * 1.1); }
+  #queue li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: calc(var(--u) * 1); align-items: center; line-height: 1.25; }
+  #queue .led { font-size: calc(var(--u) * 2.3); }
+  #queue strong { display: block; font-size: calc(var(--u) * 1.9); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #queue p { font-size: calc(var(--u) * 1.35); color: var(--soft); }
+  #more { font-size: calc(var(--u) * 1.6); }
+  #url { display: block; font-size: calc(var(--u) * 1.85); font-weight: 700; color: var(--yellow); overflow-wrap: anywhere; }
+
+  footer {
+    grid-column: 1 / -1; min-width: 0; padding: 0 calc(var(--u) * 2) calc(var(--u) * .6); background: var(--blue);
+    display: grid; grid-template: auto 1fr / auto minmax(0, 1fr) auto; column-gap: calc(var(--u) * 2.2); align-items: center;
+  }
+  footer .bulbs { grid-column: 1 / -1; --bulb: calc(var(--u) * .9); padding-top: calc(var(--u) * .7); }
+  #number { font-size: calc(var(--u) * 5); }
+  #now { min-width: 0; }
+  /* The wipe is how much of the song has been sung. */
+  #singer { font-size: calc(var(--u) * 4.6); line-height: 1.15; }
+  #singer span, #singer::before { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #song { font-size: calc(var(--u) * 1.9); color: var(--soft); }
+  #skip { font-size: calc(var(--u) * 1.8); padding: .6em 1.2em; border-radius: calc(var(--u) * .7); }
+  #skip:focus { outline: calc(var(--u) * .5) solid var(--white); outline-offset: calc(var(--u) * .3); }
+  .splash .bulbs { --bulb: calc(var(--u) * 1.2); padding: calc(var(--u) * 1.6); }
+</style>
+</head>
+<body class="full">
+<div class="splash" aria-hidden="true">
+  <div class="bulbs" data-count="36"></div>
+  <div class="lyric wipe" data-text="Pa-Queue-Ka!"><span>Pa-Queue-Ka!</span></div>
+  <div class="bulbs" data-count="36"></div>
+</div>
+<div id="stage">
+  <div id="player"></div>
+  <div id="cover">
+    <h1 id="headline" class="lyric" data-text="Pa Queue ka?"><span>Pa Queue ka?</span></h1>
+    <span id="count" hidden></span>
+    <img id="qr" alt="QR code that opens the guest page" hidden>
+    <p id="detail">Starting turns on the sound. Press it once, then leave this page open.</p>
+    <button id="start" disabled>Start karaoke</button>
+  </div>
+</div>
+<aside>
+  <h2>Reserved</h2>
+  <ol id="queue"></ol>
+  <p>Reserve a song at <span id="url"></span></p>
+</aside>
+<footer>
+  <div class="bulbs" data-count="36" aria-hidden="true"></div>
+  <span id="number"></span>
+  <div id="now"><div id="singer" class="lyric wipe"></div><p id="song" class="clip"></p></div>
+  <button id="skip" class="red">Skip song</button>
+</footer>
+<script src="/videoke.js"></script>
+<script>
+// The TV app adds this to its browser name. It may play sound without a click.
+const inApp = navigator.userAgent.includes('LocalKaraokeTV');
+const COUNT_FROM = 5;
+let player;
+let started = false;
+let state = { current: null, queue: [], url: '' };
+let playing = null; // queue entry the player has loaded
+let phase = 'idle'; // idle, intro (countdown), play, paused, error
+let menu = false; // the remote opened the singer panel while the song plays on
+let count, timer;
+
+// Keeps trying: a lost "song finished" report would otherwise leave the queue stuck.
+async function next(id) {
+  try {
+    const res = await fetch('/next', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+    });
+    if (res.status === 403) location.reload(); // no longer paired
+    else if (!res.ok) throw new Error(res.status);
+  } catch { setTimeout(() => next(id), 2000); }
+}
+
+function draw() {
+  const { current, queue } = state;
+  const singing = phase === 'play' || phase === 'paused';
+  document.body.classList.toggle('full', !started || phase === 'idle' || (phase === 'play' && !menu));
+  document.body.classList.toggle('alone', !queue.length);
+  document.body.classList.toggle('error', phase === 'error');
+  $('cover').hidden = started && singing;
+  $('count').hidden = phase !== 'intro';
+  $('detail').hidden = phase === 'intro';
+  $('qr').hidden = !started || phase !== 'idle';
+  if (phase === 'intro') {
+    lyric('Get the mic!', $('headline'));
+    led(String(count), $('count'));
+  } else if (started && phase === 'idle') {
+    lyric('Pa Queue ka?', $('headline'));
+    $('detail').textContent = 'Join this Wi‑Fi, then scan to reserve a song.';
+  }
+
+  $('url').textContent = state.url.replace('http://', '');
+  const fits = queue.length > 5 ? 4 : 5;
+  $('queue').replaceChildren(...queue.slice(0, fits).map((song) => {
+    const li = el('li');
+    li.append(songNumber(song), nameAndTitle(song));
+    return li;
+  }));
+  if (queue.length > fits) {
+    const more = el('li', '', `and ${queue.length - fits} more`);
+    more.id = 'more';
+    $('queue').append(more);
+  }
+  songNumber(current, $('number'));
+  lyric(current?.name ?? '', $('singer'));
+  $('song').textContent = current?.title ?? '';
+}
+
+function sync() {
+  const id = state.current?.id ?? null;
+  if (started && id !== playing) {
+    clearTimeout(timer);
+    playing = id;
+    menu = false;
+    $('skip').blur();
+    if (id) {
+      phase = 'intro';
+      count = COUNT_FROM;
+      player.cueVideoById(state.current.videoId); // loads behind the countdown
+      countDown();
+    } else {
+      phase = 'idle';
+      player.stopVideo();
+    }
+  }
+  draw();
+}
+
+function countDown() {
+  timer = setTimeout(() => {
+    if (!document.hidden) count--; // wait while the TV app is in the background
+    if (!count) return sing();
+    countDown();
+    draw();
+  }, 1000);
+}
+
+function sing() {
+  clearTimeout(timer);
+  phase = 'play';
+  player.playVideo();
+  draw();
+}
+
+function fail(headline, detail) {
+  clearTimeout(timer);
+  phase = 'error';
+  lyric(headline, $('headline'));
+  $('detail').textContent = detail;
+  draw();
+}
+
+// YouTube calls this once its script has loaded.
+function onYouTubeIframeAPIReady() {
+  player = new YT.Player('player', {
+    playerVars: { rel: 0, playsinline: 1, controls: inApp ? 0 : 1, disablekb: 1 },
+    events: {
+      onReady: () => { $('start').disabled = false; $('start').focus(); if (inApp) $('start').click(); },
+      // Captions would cover the lyrics in the picture.
+      onApiChange: () => player.setOption('captions', 'track', {}),
+      onStateChange: ({ data }) => {
+        if (phase !== 'play' && phase !== 'paused') return; // a late report about the song before
+        if (data === YT.PlayerState.ENDED) next(playing);
+        else if (data === YT.PlayerState.PLAYING) phase = 'play';
+        else if (data === YT.PlayerState.PAUSED) phase = 'paused';
+        draw();
+      },
+      onError: ({ data }) => {
+        console.warn(`YouTube error ${data} for ${state.current?.videoId}`);
+        // 153 means this page is misconfigured, so every song would fail. Stop, don't burn the queue.
+        if (data === 153) return fail('YouTube refused this page', 'Error 153. Open the TV page using the address printed by the server.');
+        const id = playing;
+        fail('This video can’t play here', 'It may be private, removed, or only allowed on YouTube. Moving to the next song.');
+        setTimeout(() => next(id), 5000);
+      },
+    },
+  });
+}
+
+$('start').onclick = () => { started = true; $('start').hidden = true; sync(); };
+// Dropping focus means pressing OK again pauses, rather than skipping another singer.
+$('skip').onclick = () => { $('skip').blur(); if (state.current) next(state.current.id); };
+
+// TV remote: OK pauses or resumes, and starts at once during the countdown.
+// Down or right opens the singer panel on Skip, up or left closes it.
+addEventListener('keydown', (event) => {
+  if (!started) return;
+  const onSkip = document.activeElement === $('skip');
+  if (event.key === 'Enter' && !onSkip) {
+    if (!event.repeat) {
+      if (phase === 'intro') sing();
+      else if (phase === 'play') player.pauseVideo();
+      else if (phase === 'paused') player.playVideo();
+    }
+  } else if (['ArrowDown', 'ArrowRight'].includes(event.key)) {
+    if (playing) { menu = true; draw(); $('skip').focus(); }
+  } else if (['ArrowUp', 'ArrowLeft'].includes(event.key)) {
+    menu = false;
+    $('skip').blur();
+    draw();
+  } else return;
+  event.preventDefault();
+});
+
+// The TV app calls this for the remote's Back button. It returns to the full screen song
+// if the singer panel is showing. On false, Back leaves the app.
+function hidePanel() {
+  if (!started || !playing || (phase === 'play' && !menu)) return false;
+  menu = false;
+  $('skip').blur();
+  if (phase === 'intro') sing();
+  else if (phase === 'paused') player.playVideo();
+  draw();
+  return true;
+}
+
+// Clicking the video on a laptop gives YouTube the keyboard. Take it back so the keys above keep working.
+if (inApp) addEventListener('blur', () => setTimeout(() => {
+  if (document.activeElement?.tagName === 'IFRAME') { document.activeElement.blur(); window.focus(); }
+}));
+
+// Leaving the TV app pauses the song. Coming back picks it up again.
+if (inApp) document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && (phase === 'play' || phase === 'paused')) player.playVideo();
+});
+
+setInterval(() => {
+  const length = (phase === 'play' || phase === 'paused') && player.getDuration?.();
+  $('singer').style.setProperty('--sung', length ? `${(player.getCurrentTime() / length) * 100}%` : '0%');
+}, 500);
+
+new EventSource('/events').onmessage = ({ data }) => {
+  const { url } = state;
+  state = JSON.parse(data);
+  if (state.url !== url) $('qr').src = `/qr.svg?${Date.now()}`; // the Mac's address can change mid-party
+  sync();
+};
+</script>
+<script src="https://www.youtube.com/iframe_api" async></script>
+</body>
+</html>

@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pa Queue ka? admin</title>
+<meta name="theme-color" content="#1226d4">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kanit:ital,wght@0,500;0,700;1,800&display=swap">
+<link rel="stylesheet" href="/style.css">
+<style>
+  .moves { grid-column: 1 / -1; display: flex; gap: .6rem; margin: .5rem 0 .25rem; }
+  .moves button:first-child { flex: 1; }
+  #clear { margin-top: 1.1rem; }
+  #code { margin: .5rem 0 .6rem; font-size: 3.2rem; min-height: 1.56em; }
+  #new { margin-top: .75rem; }
+  #apk { margin-top: .4rem; font-size: 1.2rem; font-weight: 700; color: var(--yellow); overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="bulbs" aria-hidden="true"></div>
+  <h1 class="lyric" data-text="Admin"><span>Admin</span></h1>
+  <div class="now">
+    <span id="number"></span>
+    <div><strong id="singer">The mic is free</strong><p id="song" class="clip"></p></div>
+  </div>
+</header>
+<main>
+  <h2 style="margin-top: 0">Reserved songs</h2>
+  <p id="hint" class="note"></p>
+  <ol id="queue" class="list"></ol>
+  <button id="clear" class="red small" hidden>Clear queue</button>
+
+  <h2>TV code</h2>
+  <output id="code"></output>
+  <p class="note">Type this on a TV to connect it. TVs that are already connected stay connected when you make a new code.</p>
+  <button id="new" class="white small">Make a new code</button>
+
+  <h2>Install on another TV</h2>
+  <p class="note">On an Android or Google TV on this Wi-Fi, open this address in a downloader app. Type all of it, including http://. Install the app, then type the TV code.</p>
+  <p id="apk"></p>
+
+  <p id="message" class="status" role="status"></p>
+</main>
+<script src="/videoke.js"></script>
+<script>
+const say = (text) => { $('message').textContent = text; };
+
+async function call(path, body) {
+  let res;
+  try {
+    res = await fetch(path, body && {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+  } catch { throw new Error('Can’t reach the server. Check that it’s running.'); }
+  if (res.status === 403) location.reload(); // signed out: back to the passcode page
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
+// --- TV code
+
+async function showCode(body) {
+  try {
+    led((await call('/code', body)).code, $('code'));
+    if (body) say('New code ready. The old one no longer works.');
+  } catch (e) { say(e.message); }
+}
+$('new').onclick = () => showCode({});
+
+// --- queue
+
+$('clear').onclick = async () => {
+  if (!confirm('Remove every waiting song, for all guests? The song playing now continues. This can’t be undone.')) return;
+  try { await call('/clear', {}); say('Queue cleared.'); }
+  catch (e) { say(e.message); }
+};
+
+function button(song, label, by, disabled, colour = 'white') {
+  const b = el('button', `${colour} small`, label);
+  b.dataset.key = `${song.id} ${label}`;
+  b.setAttribute('aria-label', `${label}: ${song.name}, ${song.title}`);
+  b.disabled = disabled;
+  b.onclick = async () => {
+    try { await call('/move', { id: song.id, by }); say(`Moved ${song.name}: ${song.title}`); }
+    catch (e) { say(e.message); }
+  };
+  return b;
+}
+
+function row(song, i, queue) {
+  const li = el('li');
+  const moves = el('div', 'moves');
+  moves.append(
+    button(song, 'Sing next', -queue.length, i === 0, 'yellow'),
+    button(song, 'Up', -1, i === 0),
+    button(song, 'Down', 1, i === queue.length - 1),
+  );
+  li.append(songNumber(song), nameAndTitle(song), moves);
+  return li;
+}
+
+const events = new EventSource('/events');
+events.onopen = () => { say(''); showCode(); }; // a server restart changes the code
+events.onerror = () => say('Lost the server. Reconnecting…');
+events.onmessage = ({ data }) => {
+  const { current, queue, url } = JSON.parse(data);
+  $('apk').textContent = `${url}/tv.apk`;
+  songNumber(current, $('number'));
+  $('singer').textContent = current ? `${current.name} is singing` : 'The mic is free';
+  $('song').textContent = current?.title ?? '';
+  $('hint').textContent = !queue.length ? 'No songs reserved.'
+    : 'Songs you move stay where you put them. The ones below keep taking turns.';
+  $('clear').hidden = !queue.length;
+  const focused = document.activeElement?.dataset.key;
+  $('queue').replaceChildren(...queue.map(row));
+  // Rebuilding the list drops keyboard focus, so put it back on the same song.
+  if (focused) document.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
+};
+</script>
+</body>
+</html>

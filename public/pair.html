@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect this TV</title>
+<meta name="theme-color" content="#1226d4">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kanit:ital,wght@0,500;0,700;1,800&display=swap">
+<link rel="stylesheet" href="/style.css">
+<style>
+  /* Kept at the top: a TV's on-screen keyboard covers the lower half. */
+  body { min-height: 100vh; background: linear-gradient(var(--blue), var(--navy)); padding: 1.25rem; }
+  form { max-width: 46rem; margin: auto; justify-items: center; text-align: center; }
+  h1 { font-size: 2.8rem; }
+  label { width: 100%; font-size: 1.3rem; font-weight: 500; }
+  input { margin-top: .8rem; padding: .2rem; background: var(--black); color: var(--red); font-size: 2.8rem; font-weight: 700; text-align: center; letter-spacing: .4em; }
+  button { width: 100%; }
+  #message { min-height: 1.4em; font-size: 1.2rem; font-weight: 700; color: var(--pink); }
+</style>
+</head>
+<body>
+<form>
+  <h1 class="lyric" data-text="Connect this TV"><span>Connect this TV</span></h1>
+  <label>Enter the TV code. It’s on the admin page: open <strong id="admin"></strong> on the computer running karaoke.
+    <input id="code" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required autofocus>
+  </label>
+  <p id="message" role="alert"></p>
+  <button class="big">Connect</button>
+</form>
+<script src="/videoke.js"></script>
+<script>
+$('admin').textContent = `localhost:${location.port}/admin`;
+const form = document.querySelector('form');
+const input = $('code');
+// Saves steering a TV remote to the button.
+input.oninput = () => { if (/^[0-9]{4}$/.test(input.value)) form.requestSubmit(); };
+form.onsubmit = async (event) => {
+  event.preventDefault();
+  const message = $('message');
+  try {
+    const res = await fetch('/pair', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: input.value }),
+    });
+    if (res.ok) return location.reload();
+    message.textContent = (await res.json()).error;
+    input.value = '';
+    input.focus();
+  } catch { message.textContent = 'Can’t reach karaoke. Check that it’s open on the computer.'; }
+};
+</script>
+</body>
+</html>

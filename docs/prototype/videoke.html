@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pa Queue ka? videoke prototype</title>
+<link rel="icon" href="data:,">
+<link href="https://fonts.googleapis.com/css2?family=Kanit:ital,wght@0,500;0,700;1,800&display=swap" rel="stylesheet">
+<style>
+  /* A rented videoke machine: blue lyric screen, red number display, coloured buttons, and a score. */
+  :root {
+    --blue: #1226d4; --navy: #070f63; --black: #0b0a14; --red: #ff3b2f; --yellow: #ffe500; --green: #17c653;
+    --white: #fff; --soft: #cdd4ff;
+    font: 500 1rem/1.4 Kanit, "Arial Rounded MT Bold", Roboto, sans-serif; color: var(--white); background: #20242f;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  [hidden] { display: none !important; }
+  button, input { font: inherit; }
+  ol { list-style: none; }
+  .clip { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  :focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; }
+
+  /* Machine buttons: they sit proud of the panel and go down when pressed. */
+  button { --face: var(--yellow); --side: #b39a00; border: 0; cursor: pointer; font-weight: 700; color: var(--black);
+    background: var(--face); border-radius: 8px; box-shadow: 0 4px 0 var(--side); }
+  button:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--side); }
+  button:disabled { opacity: .35; cursor: default; }
+  .green { --face: var(--green); --side: #0a7a30; }
+  .redkey { --face: #ff6a5f; --side: #a3180f; }
+  .white { --face: #eef0ff; --side: #8f97c9; }
+
+  /* Lyric lettering: heavy italic with a dark outline. The outline is a copy behind the text. */
+  .lyric { position: relative; display: inline-block; z-index: 0; max-width: 100%; font-weight: 800; font-style: italic; line-height: 1.2; color: var(--white); }
+  .lyric::before { content: attr(data-text); position: absolute; inset: 0; z-index: -1; color: var(--black); -webkit-text-stroke: .2em var(--black); }
+  .lyric span { display: block; padding-right: .12em; }
+  .wipe span { color: transparent; background: linear-gradient(90deg, var(--yellow) var(--sung, 0%), var(--white) var(--sung, 0%)); -webkit-background-clip: text; background-clip: text; }
+
+  /* Red number display */
+  .led { display: inline-block; background: var(--black); border-radius: .25em; padding: .28em .32em; line-height: 0; }
+  .led svg { height: 1em; display: inline-block; }
+  .led .on { fill: var(--red); stroke: var(--red); stroke-width: .9; stroke-linejoin: round; } .led .off { fill: #33100f; }
+
+  .bulbs { display: flex; justify-content: space-between; }
+  .bulbs i { width: var(--bulb, 8px); height: var(--bulb, 8px); border-radius: 50%; background: var(--c); }
+  .chase .bulbs i { animation: chase .8s steps(1) infinite; animation-delay: calc(var(--n) * -.2s); }
+  @keyframes chase { 50% { background: #2a2a44; } }
+
+  /* Splash: the name is sung once, then the app opens. */
+  @property --sung { syntax: '<percentage>'; inherits: true; initial-value: 0%; }
+  .splash { position: absolute; inset: 0; z-index: 5; display: grid; grid-template-rows: auto 1fr auto; justify-items: center; align-items: center;
+    background: linear-gradient(var(--blue), var(--navy)); animation: leave .3s 2.2s ease-in forwards; }
+  .splash .bulbs { width: 100%; padding: 1.2em; }
+  .splash .lyric { white-space: nowrap; animation: sing 1.5s .3s linear both; }
+  @keyframes sing { from { --sung: 0%; } to { --sung: 100%; } }
+  @keyframes leave { to { opacity: 0; visibility: hidden; } }
+
+  /* Prototype page */
+  .desk { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 1.5rem; max-width: 1500px; margin: auto; padding: 1.25rem; align-items: start; }
+  .label { min-height: 3rem; display: flex; align-items: center; gap: .5rem; font-weight: 700; }
+  .label button { box-shadow: none; background: transparent; color: var(--white); padding: .45rem .9rem; }
+  .label button[aria-pressed=true] { background: var(--white); color: var(--black); }
+  .tip { margin-top: 1rem; max-width: 62ch; color: #d5d9e6; }
+  .tools { margin-top: .9rem; display: flex; gap: .6rem; }
+  .tools button { padding: .55rem 1rem; }
+  @media (max-width: 900px) { .desk { grid-template-columns: minmax(0, 1fr); } .phone { margin: auto; } }
+
+  /* TV */
+  .tv { position: relative; container-type: inline-size; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 8px; }
+  .tv > div { --u: 1cqw; height: 100%; display: grid; grid-template: calc(var(--u) * 42.2) 1fr / calc(var(--u) * 75) 1fr; font-size: calc(var(--u) * 1.5); }
+  /* While someone sings the video has the whole TV. Nothing is laid over it, so no lyric is covered.
+     With no songs at all, the welcome screen has it. */
+  .tv > .full { grid-template: 100% / 100%; }
+  .full .side, .full .panel, .alone .side { display: none; }
+  .tv > .alone { grid-template-columns: 100%; } /* nobody reserved: no side list */
+  .screen { background: #000; display: grid; place-content: center; justify-items: center; gap: calc(var(--u) * 1.2); text-align: center; padding: calc(var(--u) * 3); }
+  .screen p { font-size: calc(var(--u) * 2.2); max-width: 27em; }
+  .screen.blue { background: linear-gradient(var(--blue), var(--navy)); }
+  .screen b { color: var(--yellow); }
+  .screen .lyric { font-size: calc(var(--u) * 7); }
+  .screen .led { font-size: calc(var(--u) * 17); }
+  .tv .splash { font-size: 1.3cqw; --bulb: 1.3cqw; }
+  .tv .splash .lyric { font-size: 11cqw; }
+  .phone .splash { height: 720px; }
+  .phone .splash .lyric { font-size: 2.7rem; }
+  .side { background: var(--navy); padding: calc(var(--u) * 1.5); display: flex; flex-direction: column; gap: calc(var(--u) * 1); min-height: 0; min-width: 0; }
+  .side h2 { font-size: calc(var(--u) * 2.1); font-weight: 700; line-height: 1.1; color: var(--yellow); }
+  .side ol { flex: 1; min-height: 0; overflow: hidden; display: grid; align-content: start; gap: calc(var(--u) * 1.1); }
+  .side li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: calc(var(--u) * 1); align-items: center; line-height: 1.25; }
+  .side li strong { display: block; font-size: calc(var(--u) * 1.9); font-weight: 700; }
+  .side .led { font-size: calc(var(--u) * 2.3); }
+  .side li p { font-size: calc(var(--u) * 1.35); color: var(--soft); }
+  .join b { display: block; color: var(--yellow); font-size: calc(var(--u) * 1.85); font-weight: 700; }
+  .panel { grid-column: 1 / -1; min-width: 0; background: var(--blue); display: grid; grid-template: auto 1fr / auto minmax(0, 1fr) auto; column-gap: calc(var(--u) * 2.2); align-items: center; padding: 0 calc(var(--u) * 2) calc(var(--u) * .6); }
+  .panel .bulbs { grid-column: 1 / -1; --bulb: calc(var(--u) * .9); padding: calc(var(--u) * .7) 0 0; }
+  .panel .led { font-size: calc(var(--u) * 5); }
+  .panel .lyric { font-size: calc(var(--u) * 4.6); line-height: 1.15; }
+  .panel .lyric span, .panel .lyric::before { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .panel p { font-size: calc(var(--u) * 1.9); color: var(--soft); }
+  .panel button { font-size: calc(var(--u) * 1.8); padding: .6em 1.2em; border-radius: calc(var(--u) * .7); }
+
+  /* Phone */
+  .phone { position: relative; width: 360px; height: 720px; border-radius: 28px; overflow: hidden auto; background: var(--navy); scrollbar-width: thin; scrollbar-color: #5865d8 transparent; }
+  .top { background: linear-gradient(var(--blue), #0c1a9c); padding: 1rem 1.1rem 1rem; }
+  .top h1 { font-size: 2.1rem; display: table; margin: .5rem auto .2rem; }
+  .now { margin-top: .8rem; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .8rem; align-items: center; line-height: 1.3; }
+  .now .led { font-size: 1.7rem; }
+  .now strong { display: block; color: var(--yellow); font-size: 1.1rem; font-weight: 700; overflow-wrap: anywhere; }
+  .body { padding: 1.25rem 1.1rem 2rem; }
+  .body h2 { font-size: 1.35rem; font-weight: 700; color: var(--yellow); margin: 1.9rem 0 .2rem; line-height: 1.2; }
+  form { display: grid; gap: .85rem; }
+  label { font-weight: 700; }
+  input { display: block; width: 100%; margin-top: .3rem; padding: .7rem .85rem; font-size: 1rem; border: 0; border-radius: 8px; background: var(--white); color: var(--black); }
+  .big { padding: .85rem; font-size: 1.25rem; margin-top: .25rem; }
+  .list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .2rem .8rem; align-items: center; padding: .8rem 0; border-bottom: 2px solid #1b279a; line-height: 1.3; }
+  .list strong { font-size: 1.1rem; font-weight: 700; }
+  .list .led { font-size: 1.35rem; }
+  .list p { color: var(--soft); }
+  .list .empty { display: block; }
+  .small { padding: .6rem .85rem; min-height: 44px; }
+  .moves { grid-column: 1 / -1; display: flex; gap: .6rem; margin: .5rem 0 .25rem; }
+  .moves .small:first-child { flex: 1; }
+  details { margin-top: 1.75rem; }
+  summary { font-weight: 700; padding: .6rem 0; cursor: pointer; }
+  details svg { width: 190px; display: block; margin: .25rem 0 .5rem; border-radius: 8px; }
+  #code { font-size: 3.2rem; margin: .5rem 0 .6rem; }
+  .status { position: sticky; bottom: 0; background: var(--navy); min-height: 1.4em; margin-top: 1rem; padding: .5rem 0; font-weight: 700; color: var(--yellow); }
+  .status:empty { visibility: hidden; }
+  @media (prefers-reduced-motion: reduce) { .chase .bulbs i, .splash .lyric { animation: none; } }
+</style>
+</head>
+<body>
+<div class="desk">
+  <section>
+    <div class="label">TV</div>
+    <div class="tv"><section class="splash chase" aria-hidden="true"><div class="bulbs"></div><div class="lyric wipe" data-text="Pa-Queue-Ka!"><span>Pa-Queue-Ka!</span></div><div class="bulbs"></div></section><div id="tv">
+      <div class="screen" id="screen"></div>
+      <div class="side">
+        <h2>Reserved</h2>
+        <ol id="tvQueue"></ol>
+        <p class="join">Reserve a song at <b>192.168.1.20:3000</b></p>
+      </div>
+      <div class="panel">
+        <div class="bulbs" aria-hidden="true"></div>
+        <span class="led" id="tvNumber"></span>
+        <div style="min-width:0"><div class="lyric wipe" id="singer"><span></span></div><p id="song" class="clip"></p></div>
+        <button id="skip" class="redkey">Skip song</button>
+      </div>
+    </div></div>
+    <div class="tools"><button id="replay" class="white">Show splash again</button><button id="ok">Press OK on the remote</button><button id="finish" class="white">Jump to the end of the song</button></div>
+    <p class="tip">Try it: press OK to pause and see who’s next, jump to the end of a song to get a score, reserve a song on the phone, or switch the phone to Admin and change the order. Nothing here touches your real queue.</p>
+  </section>
+
+  <section>
+    <div class="label" role="group" aria-label="Phone screen">
+      <button data-show="guest" aria-pressed="true">Guest</button>
+      <button data-show="passcode" aria-pressed="false">Passcode</button>
+      <button data-show="admin" aria-pressed="false">Admin</button>
+    </div>
+    <div class="phone"><section class="splash chase" aria-hidden="true"><div class="bulbs"></div><div class="lyric wipe" data-text="Pa-Queue-Ka!"><span>Pa-Queue-Ka!</span></div><div class="bulbs"></div></section>
+      <div id="guest">
+        <div class="top"><div class="bulbs" aria-hidden="true"></div><h1 class="lyric" data-text="Pa Queue ka?"><span>Pa Queue ka?</span></h1><div class="now"></div></div>
+        <div class="body">
+          <form id="add">
+            <label>Your name<input id="name" maxlength="30" value="CJ" required></label>
+            <label>YouTube link<input id="link" placeholder="Paste a link" required></label>
+            <button class="green big">Reserve song</button>
+          </form>
+          <h2>Reserved songs</h2>
+          <ol id="guestQueue" class="list"></ol>
+          <details><summary>Show QR code for a friend</summary><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29" shape-rendering="crispEdges"><path fill="#ffffff" d="M0 0h29v29H0z"/><path stroke="#000000" d="M2 2.5h7m4 0h2m3 0h1m1 0h7M2 3.5h1m5 0h1m1 0h1m2 0h1m1 0h4m1 0h1m5 0h1M2 4.5h1m1 0h3m1 0h1m1 0h1m2 0h2m1 0h1m1 0h1m1 0h1m1 0h3m1 0h1M2 5.5h1m1 0h3m1 0h1m1 0h1m2 0h2m1 0h1m1 0h1m1 0h1m1 0h3m1 0h1M2 6.5h1m1 0h3m1 0h1m3 0h1m4 0h2m1 0h1m1 0h3m1 0h1M2 7.5h1m5 0h1m5 0h1m2 0h1m2 0h1m5 0h1M2 8.5h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7M10 9.5h1m1 0h1m1 0h1m3 0h1M2 10.5h1m5 0h1m1 0h1m1 0h1m1 0h1m4 0h2m2 0h3M2 11.5h2m1 0h3m1 0h2m2 0h2m1 0h1m2 0h7M2 12.5h3m1 0h1m1 0h4m7 0h1m2 0h2m1 0h2M2 13.5h4m1 0h1m1 0h6m4 0h1m1 0h1m1 0h1m2 0h1M3 14.5h1m3 0h2m1 0h1m1 0h5m2 0h1m1 0h2m3 0h1M2 15.5h3m1 0h1m2 0h4m5 0h2m5 0h1M2 16.5h1m5 0h1m1 0h2m1 0h2m3 0h1m1 0h1m1 0h2m1 0h2M2 17.5h1m1 0h3m4 0h3m2 0h2m1 0h2m1 0h1m1 0h1m1 0h1M2 18.5h1m1 0h2m2 0h1m1 0h1m1 0h2m3 0h8M10 19.5h1m3 0h2m2 0h1m3 0h1M2 20.5h7m4 0h1m3 0h2m1 0h1m1 0h3m1 0h1M2 21.5h1m5 0h1m2 0h1m2 0h2m1 0h2m3 0h1m1 0h1m1 0h1M2 22.5h1m1 0h3m1 0h1m2 0h2m1 0h1m1 0h1m1 0h9M2 23.5h1m1 0h3m1 0h1m3 0h1m3 0h1m4 0h1m1 0h1m2 0h1M2 24.5h1m1 0h3m1 0h1m2 0h1m1 0h2m3 0h5m1 0h1m1 0h1M2 25.5h1m5 0h1m4 0h1m2 0h1m1 0h1m1 0h5m1 0h1M2 26.5h7m1 0h1m1 0h1m2 0h2m1 0h1m1 0h1m1 0h2m2 0h1"/></svg><p>They need to be on this Wi-Fi.</p></details>
+          <p class="status" role="status"></p>
+        </div>
+      </div>
+      <div id="passcode" hidden>
+        <div class="top"><div class="bulbs" aria-hidden="true"></div><h1 class="lyric" data-text="Pa Queue ka?"><span>Pa Queue ka?</span></h1></div>
+        <div class="body">
+          <form id="login">
+            <label>Admin passcode<input type="password" autocomplete="off" required></label>
+            <button class="big">Open admin</button>
+            <p>This device will stay signed in. In this prototype, anything works.</p>
+          </form>
+        </div>
+      </div>
+      <div id="admin" hidden>
+        <div class="top"><div class="bulbs" aria-hidden="true"></div><h1 class="lyric" data-text="Admin"><span>Admin</span></h1><div class="now"></div></div>
+        <div class="body">
+          <h2 style="margin-top:0">Reserved songs</h2>
+          <ol id="adminQueue" class="list"></ol>
+          <button id="clear" class="small redkey" style="margin-top:1.1rem">Clear queue</button>
+          <h2>TV code</h2>
+          <output id="code" class="led"></output>
+          <p>Type this on a TV to connect it. TVs that are already connected stay connected.</p>
+          <button id="newCode" class="small white" style="margin-top:.75rem">Make a new code</button>
+          <p class="status" role="status"></p>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+
+// Seven bars per digit, drawn so no display font is needed.
+const BARS = ['2,0 10,0 8.5,2.4 3.5,2.4', '11,1 11,9 8.8,7.8 8.8,3', '11,11 11,19 8.8,17 8.8,12.2', '2,20 10,20 8.5,17.6 3.5,17.6', '1,11 1,19 3.2,17 3.2,12.2', '1,1 1,9 3.2,7.8 3.2,3', '2.2,10 3.6,8.8 8.4,8.8 9.8,10 8.4,11.2 3.6,11.2'];
+const LIT = ['012345', '12', '01346', '01236', '1256', '02356', '023456', '012', '0123456', '012356'];
+function led(target, text) {
+  target.setAttribute('role', 'img'); target.setAttribute('aria-label', text);
+  target.innerHTML = [...text].map((d) => `<svg viewBox="-1 0 14 20" aria-hidden="true">${BARS.map((p, i) => `<polygon points="${p}" class="${LIT[d]?.includes(i) ? 'on' : 'off'}"/>`).join('')}</svg>`).join('');
+  return target;
+}
+const number = (song) => led(el('span', 'led'), String(song.no).padStart(2, '0'));
+const COLOURS = ['#ff3b2f', '#ffe500', '#17c653', '#27c4ff'];
+document.querySelectorAll('.bulbs').forEach((b) => {
+  const count = b.closest('.tv') ? 36 : 16;
+  for (let n = 0; n < count; n++) { const i = el('i'); i.style.setProperty('--c', COLOURS[n % 4]); i.style.setProperty('--n', n % 4); b.append(i); }
+});
+
+let made = 0;
+const song = (name, title, mine) => ({ no: ++made, name, title, mine });
+let queue = [song('CJ', 'Firehouse Medley (Karaoke)', true), song('Mia', 'Mahal Magmahal (Karaoke Version)'),
+  song('Jun', 'Risk It All (Karaoke, Original Key)'), song('CJ', 'Having You Near Me (Karaoke Version)', true)];
+let current = queue.shift(), sung = 35, score = null, timer;
+let phase = 'play', count; // play, paused, score, or intro before a song
+const say = (text) => document.querySelectorAll('.status').forEach((s) => { s.textContent = text; });
+const PRAISE = [[95, 'Ang galing mo!'], [85, 'Pang-concert!'], [0, 'Isa pa!']];
+
+function btn(label, s, run, disabled, colour = 'white') {
+  const b = el('button', `small ${colour}`, label);
+  b.setAttribute('aria-label', `${label}: ${s.name}, ${s.title}`);
+  b.disabled = disabled; b.onclick = () => { run(); draw(); };
+  return b;
+}
+const move = (from, to) => () => { queue.splice(to, 0, ...queue.splice(from, 1)); say('Order changed.'); };
+function lyric(target, text) { target.dataset.text = text; target.querySelector('span').textContent = text; return target; }
+function newLyric(text) { const d = el('div', 'lyric'); d.append(el('span')); return lyric(d, text); }
+
+function draw() {
+  const screen = $('screen');
+  $('tv').classList.toggle('chase', score !== null);
+  $('tv').classList.toggle('full', !current || phase === 'play');
+  screen.className = current && ['play', 'paused'].includes(phase) ? 'screen' : 'screen blue';
+  if (score !== null) {
+    screen.replaceChildren(el('p', '', `${current.name}, your score is`), led(el('span', 'led'), String(score)), newLyric(PRAISE.find(([min]) => score >= min)[1]));
+    screen.lastChild.style.fontSize = 'calc(var(--u) * 4.6)';
+  } else if (current && phase === 'intro') screen.replaceChildren(newLyric('Get the mic!'), led(el('span', 'led'), String(count)));
+  else if (current) screen.replaceChildren(el('p', '', phase === 'paused' ? 'Paused. Press OK to keep singing.' : 'The YouTube video plays here, full screen'));
+  else {
+    const p = el('p'); p.append('On your phone, open ', el('b', '', '192.168.1.20:3000'), ' and reserve a song.');
+    screen.replaceChildren(newLyric('Pa Queue ka?'), p);
+  }
+
+  $('tv').classList.toggle('alone', !queue.length);
+  const fits = queue.length > 5 ? 4 : 5;
+  $('tvQueue').replaceChildren(...queue.slice(0, fits).map((s) => {
+    const li = el('li'), text = el('div');
+    text.append(el('strong', 'clip', s.name), el('p', 'clip', s.title)); li.append(number(s), text);
+    return li;
+  }), ...(queue.length > fits ? [el('li', '', `${queue.length - fits} more`)] : []));
+
+  led($('tvNumber'), current ? String(current.no).padStart(2, '0') : '00');
+  lyric($('singer'), current?.name ?? '');
+  $('singer').style.setProperty('--sung', `${sung}%`);
+  $('song').textContent = current?.title ?? '';
+  $('skip').hidden = !current; $('finish').disabled = $('ok').disabled = !current || !['play', 'paused'].includes(phase);
+
+  document.querySelectorAll('.now').forEach((box) => {
+    const text = el('div');
+    text.append(el('strong', '', current ? `${current.name} is singing` : 'The mic is free'), el('p', 'clip', current?.title ?? 'Reserve a song to start'));
+    box.replaceChildren(current ? number(current) : led(el('span', 'led'), '00'), text);
+  });
+  const rows = (admin) => queue.map((s, i) => {
+    const li = el('li'), text = el('div');
+    text.append(el('strong', '', s.name), el('p', 'clip', s.title)); li.append(number(s), text);
+    if (admin) {
+      const moves = el('div', 'moves');
+      moves.append(btn('Sing next', s, move(i, 0), !i, 'yellow'), btn('Up', s, move(i, i - 1), !i), btn('Down', s, move(i, i + 1), i === queue.length - 1));
+      li.append(moves);
+    } else if (s.mine) li.append(btn('Cancel', s, () => { queue.splice(queue.indexOf(s), 1); say('Song cancelled.'); }, false, 'redkey'));
+    return li;
+  });
+  $('guestQueue').replaceChildren(...(queue.length ? rows(false) : [el('li', 'empty', 'No songs reserved. Add yours.')]));
+  $('adminQueue').replaceChildren(...(queue.length ? rows(true) : [el('li', 'empty', 'No songs reserved.')]));
+  $('clear').hidden = !queue.length;
+}
+
+function next() {
+  clearTimeout(timer); score = null; current = queue.shift() ?? null; sung = 0; phase = 'intro'; count = 5;
+  if (current) countDown();
+  draw();
+}
+function countDown() {
+  timer = setTimeout(() => { if (--count) countDown(); else phase = 'play'; draw(); }, 1000);
+}
+// The score is luck, as on many machines: nothing listens to the singer.
+function finish() { sung = 100; phase = 'score'; score = 75 + Math.floor(Math.random() * 25); draw(); timer = setTimeout(next, 6000); }
+$('skip').onclick = next;
+$('finish').onclick = finish;
+$('replay').onclick = () => document.querySelectorAll('.splash').forEach((s) => s.replaceWith(s.cloneNode(true)));
+$('ok').onclick = () => { phase = phase === 'play' ? 'paused' : 'play'; draw(); };
+$('add').onsubmit = (e) => {
+  e.preventDefault();
+  if (!/youtu/.test($('link').value)) return say('That isn’t a YouTube video link. In YouTube, tap Share, then Copy link.');
+  const s = song($('name').value, 'Your YouTube song', true);
+  queue.push(s); $('link').value = ''; say(`Reserved. You’re number ${s.no}.`);
+  current ? draw() : next();
+};
+$('clear').onclick = () => { if (confirm('Remove every waiting song, for all guests?')) { queue = []; say('Queue cleared.'); draw(); } };
+led($('code'), '4817');
+$('newCode').onclick = () => { led($('code'), String(Math.floor(Math.random() * 10000)).padStart(4, '0')); say('New code ready.'); };
+function show(id) {
+  for (const s of ['guest', 'passcode', 'admin']) $(s).hidden = s !== id;
+  document.querySelectorAll('[data-show]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.show === id));
+  document.querySelector('.phone').scrollTop = 0; say('');
+}
+document.querySelectorAll('[data-show]').forEach((b) => { b.onclick = () => show(b.dataset.show); });
+$('login').onsubmit = (e) => { e.preventDefault(); show('admin'); };
+setInterval(() => { if (!current || phase !== 'play') return; sung += .4; sung >= 100 ? finish() : $('singer').style.setProperty('--sung', `${sung}%`); }, 500);
+draw();
+</script>
+</body>
+</html>

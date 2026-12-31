@@ -1,0 +1,6 @@
+domains:
+  - local-karaoke
+secured: true
+proxy:
+  command: npm start
+  port: 3000

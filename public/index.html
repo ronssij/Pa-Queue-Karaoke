@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pa Queue ka?</title>
+<meta name="theme-color" content="#1226d4">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kanit:ital,wght@0,500;0,700;1,800&display=swap">
+<link rel="stylesheet" href="/style.css">
+<style>
+  .invite { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: 1rem; align-items: center; margin-bottom: 1.4rem; }
+  .invite img { display: block; width: 100%; border-radius: 8px; }
+  #url { font-weight: 700; color: var(--yellow); overflow-wrap: anywhere; }
+  .me { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+  .me p { min-width: 0; }
+  #me { display: block; font-size: 1.35rem; line-height: 1.25; overflow-wrap: anywhere; }
+  .me button { flex: none; }
+  #offline { padding: .75rem 1.25rem; background: var(--yellow); color: var(--black); font-weight: 700; text-align: center; }
+</style>
+</head>
+<body>
+<div class="splash" aria-hidden="true">
+  <div class="bulbs"></div>
+  <div class="lyric wipe" data-text="Pa-Queue-Ka!"><span>Pa-Queue-Ka!</span></div>
+  <div class="bulbs"></div>
+</div>
+<p id="offline" role="status" hidden>Lost the karaoke server. Reconnecting…</p>
+<header class="top">
+  <div class="bulbs" aria-hidden="true"></div>
+  <h1 class="lyric" data-text="Pa Queue ka?"><span>Pa Queue ka?</span></h1>
+  <div class="now" id="now">
+    <span id="number"></span>
+    <div><strong id="singer">The mic is free</strong><p id="song" class="clip">Reserve a song to start</p></div>
+  </div>
+</header>
+<main>
+  <form id="who" hidden>
+    <label>What’s your name?
+      <span class="note">It shows on the TV when it’s your turn.</span>
+      <input id="name" maxlength="30" autocomplete="nickname" enterkeyhint="go" pattern=".*\S.*" title="Type your name" required>
+    </label>
+    <button class="green big">Continue</button>
+  </form>
+
+  <div id="page" hidden>
+  <div class="invite">
+    <img id="qr" src="/qr.svg" alt="QR code that opens this page">
+    <div>
+      <strong>Invite a friend</strong>
+      <p class="note">Scan this on the same Wi‑Fi, or open</p>
+      <p id="url"></p>
+    </div>
+  </div>
+  <form id="add">
+    <div class="me">
+      <p><span class="note">Singing as</span> <strong id="me"></strong></p>
+      <button type="button" id="rename" class="white small">Change name</button>
+    </div>
+    <label>YouTube link
+      <input id="link" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"
+        enterkeyhint="done" placeholder="In YouTube: Share, Copy link" required>
+    </label>
+    <button class="green big">Reserve song</button>
+  </form>
+
+  <h2>Reserved songs</h2>
+  <p id="empty" class="note">No songs reserved. Singers take turns, so add as many as you like.</p>
+  <ol id="queue" class="list"></ol>
+
+  <p id="message" class="status" role="status"></p>
+  </div>
+</main>
+<script src="/videoke.js"></script>
+<script>
+// The page opens once this phone has a name. It is remembered for next time.
+function enter(name) {
+  $('me').textContent = name;
+  $('name').value = name;
+  $('who').hidden = Boolean(name);
+  $('page').hidden = $('now').hidden = !name;
+}
+enter(localStorage.getItem('name')?.trim() ?? '');
+
+$('who').onsubmit = (event) => {
+  event.preventDefault();
+  const name = $('name').value.trim();
+  localStorage.setItem('name', name);
+  enter(name);
+  $('rename').focus();
+};
+$('rename').onclick = () => {
+  const name = $('me').textContent;
+  enter('');
+  $('name').value = name;
+  $('name').select();
+};
+
+function say(text, bad = false) {
+  $('message').textContent = text;
+  $('message').classList.toggle('bad', bad);
+}
+
+async function call(method, path, body) {
+  let res;
+  try {
+    res = await fetch(path, {
+      method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body),
+    });
+  } catch {
+    throw new Error('Can’t reach the karaoke server. Check that you’re on the same Wi-Fi.');
+  }
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
+$('add').onsubmit = async (event) => {
+  event.preventDefault();
+  const button = $('add').querySelector('.big');
+  button.disabled = true;
+  say('Reserving…');
+  try {
+    const { title, no } = await call('POST', '/songs', { name: $('me').textContent, link: $('link').value });
+    $('link').value = '';
+    say(`Reserved as number ${no}: ${title}`);
+  } catch (e) { say(e.message, true); }
+  button.disabled = false;
+};
+
+function row(song) {
+  const li = el('li');
+  li.append(songNumber(song), nameAndTitle(song));
+  if (song.mine) {
+    const cancel = el('button', 'red small', 'Cancel');
+    cancel.setAttribute('aria-label', `Cancel ${song.title}`);
+    cancel.onclick = async () => {
+      cancel.disabled = true;
+      try { await call('DELETE', `/songs/${song.id}`); say(`Cancelled ${song.title}`); }
+      catch (e) { say(e.message, true); cancel.disabled = false; }
+    };
+    li.append(cancel);
+  }
+  return li;
+}
+
+let shownUrl;
+songNumber(null, $('number'));
+const events = new EventSource('/events');
+events.onopen = () => { $('offline').hidden = true; };
+events.onerror = () => { $('offline').hidden = false; };
+events.onmessage = ({ data }) => {
+  const { current, queue, url } = JSON.parse(data);
+  if (url !== shownUrl) { // the Mac's address can change mid-party
+    shownUrl = url;
+    $('url').textContent = url.replace('http://', '');
+    $('qr').src = `/qr.svg?${Date.now()}`;
+  }
+  songNumber(current, $('number'));
+  $('singer').textContent = !current ? 'The mic is free' : current.mine ? `You’re up, ${current.name}!` : `${current.name} is singing`;
+  $('song').textContent = current?.title ?? 'Reserve a song to start';
+  $('empty').hidden = queue.length > 0;
+  $('queue').replaceChildren(...queue.map(row));
+};
+</script>
+</body>
+</html>

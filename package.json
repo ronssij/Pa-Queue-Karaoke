@@ -1,0 +1,66 @@
+{
+  "name": "local-karaoke",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "main": "desktop/main.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "app": "electron .",
+    "installers": "electron-builder --mac --win"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "bonjour-service": "^1.4.4",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "local.karaoke.desktop",
+    "productName": "Pa Queue ka",
+    "artifactName": "Pa-Queue-ka-${os}.${ext}",
+    "publish": null,
+    "directories": {
+      "output": "desktop/dist",
+      "buildResources": "desktop"
+    },
+    "files": [
+      "desktop/main.js",
+      "desktop/songs.js",
+      "desktop/tray*.png",
+      "server.js",
+      "queue.js",
+      "public/**",
+      "tv-app/build/karaoke.apk",
+      "package.json"
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": "universal"
+        }
+      ],
+      "identity": "-",
+      "sign": "./desktop/sign.cjs",
+      "category": "public.app-category.music",
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "Lets your TV find karaoke on this Wi-Fi."
+      }
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": "x64"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,6 @@
+node_modules/
+data/
+tv-app/build/
+desktop/dist/
+.DS_Store
+.impeccable/
