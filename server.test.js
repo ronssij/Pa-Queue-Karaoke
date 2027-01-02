@@ -2,11 +2,15 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { request } from 'node:http';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { connect } from 'node:net';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { lanAddress, pickAddress } from './server.js';
 
+// tv-app/test.sh sets this to run the same tests against the TV's server.
+const JAVA = process.env.KARAOKE_JAVA;
+const [PROGRAM, ...ARGS] = JAVA ? ['java', '-cp', JAVA, 'local.karaoke.tv.ServeOnMac'] : [process.execPath, 'server.js'];
 const PORT = 3999;
 const MAC = `http://localhost:${PORT}`;
 // Reaching this Mac through its Wi-Fi address looks the same to the server as a phone does.
@@ -18,7 +22,7 @@ let server, code;
 let admin = '';
 
 async function start() {
-  server = spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT, DATA_DIR: dir } });
+  server = spawn(PROGRAM, ARGS, { env: { ...process.env, PORT, DATA_DIR: dir } });
   const timer = setTimeout(() => server.kill(), 5000);
   let out = '';
   for await (const chunk of server.stdout) {
@@ -95,7 +99,7 @@ test('songs show their number, which starts again at 1 when the server starts wi
   await post(MAC, '/next', { id: current.id });
 });
 
-test('the server announces itself so the TV app can find it', { skip: process.platform !== 'darwin' }, async () => {
+test('the server announces itself so the TV app can find it', { skip: (JAVA && 'the TV app does this itself') || process.platform !== 'darwin' }, async () => {
   const lookup = spawn('dns-sd', ['-L', `Local Karaoke ${PORT}`, '_karaoke._tcp', 'local']);
   const timer = setTimeout(() => lookup.kill(), 5000);
   let out = '';
@@ -208,7 +212,7 @@ const get = (path, headers) => new Promise((done) => request({ host: 'localhost'
   res.on('data', (chunk) => { body += chunk; }).on('end', () => done({ status: res.statusCode, body }));
 }).end());
 
-test('through Lerd, only this Mac counts as this Mac', async () => {
+test('through Lerd, only this Mac counts as this Mac', { skip: JAVA && 'there is no Lerd on a TV' }, async () => {
   const tv = async (from) => (await get('/tv', { host: 'local-karaoke.test', 'x-forwarded-for': from })).body.match(/<title>(.*)</)[1];
   assert.equal(await tv('127.0.0.1'), 'Pa Queue ka? TV');
   assert.equal(await tv('192.168.1.50'), 'Connect this TV');
@@ -221,4 +225,59 @@ test('other websites and oversized requests are refused', async () => {
   const plain = await fetch(`${MAC}/next`, { method: 'POST', body: '{}' });
   assert.equal(plain.status, 415);
   assert.equal((await post(PHONE, '/songs', { name: 'x'.repeat(5000) })).status, 413);
+});
+
+test('a .test address means nothing on a TV', { skip: !JAVA && 'Lerd needs it on a laptop' }, async () => {
+  assert.equal((await get('/tv', { host: 'local-karaoke.test' })).status, 403);
+});
+
+test('phones see a change at once', async () => {
+  const fay = await visit(PHONE);
+  const res = await fetch(`${PHONE}/events`, { headers: { cookie: fay } });
+  const reader = res.body.getReader();
+  const next = async () => JSON.parse(new TextDecoder().decode((await reader.read()).value).match(/^data: (.*)$/m)[1]);
+  assert.equal((await next()).url, PHONE);
+  const { no } = await (await post(PHONE, '/songs', { name: 'Fay & "Ñ" 🎤', link: LINK }, fay)).json();
+  const sent = Date.now();
+  const mine = (await next()).queue.find((song) => song.no === no);
+  await reader.cancel();
+  assert.equal(mine.name, 'Fay & "Ñ" 🎤');
+  assert.equal(mine.mine, true);
+  assert.ok(Date.now() - sent < 1000);
+});
+
+test('pages and the QR code are served', async () => {
+  for (const [path, type] of [['/', 'text/html'], ['/style.css', 'text/css'], ['/videoke.js', 'text/javascript'], ['/qr.svg', 'image/svg+xml']]) {
+    const res = await fetch(PHONE + path);
+    assert.equal(res.status, 200, path);
+    assert.ok(res.headers.get('content-type').startsWith(type), path);
+    assert.ok((await res.text()).length > 500, path);
+  }
+  assert.equal((await fetch(`${PHONE}/../server.js`)).status, 404);
+  assert.equal((await fetch(`${PHONE}/passcode.json`)).status, 404);
+});
+
+test('one device holding many connections does not stop the others', async () => {
+  const open = Array.from({ length: 80 }, () => connect(PORT, new URL(PHONE).hostname).on('error', () => {}));
+  await new Promise((done) => setTimeout(done, 300));
+  assert.equal((await fetch(`${MAC}/`)).status, 200);
+  assert.equal((await fetch(`${PHONE}/`)).status, 200);
+  for (const socket of open) socket.destroy();
+});
+
+test('guesses sent all at once still count one by one', async () => {
+  await stop();
+  await start(); // forgets earlier wrong guesses
+  const guesses = await Promise.all(Array.from({ length: 12 }, () => post(PHONE, '/login', { passcode: 'x' })));
+  const statuses = guesses.map((res) => res.status).sort();
+  assert.deepEqual(statuses, [...Array(5).fill(403), ...Array(7).fill(429)]);
+});
+
+test('a damaged queue file is set aside, not fatal', async () => {
+  await stop();
+  writeFileSync(join(dir, 'queue.json'), '{"current":');
+  await start();
+  const { current, queue } = await state(PHONE);
+  assert.deepEqual([current, queue], [null, []]);
+  assert.equal(readFileSync(join(dir, 'queue.json.broken'), 'utf8'), '{"current":');
 });
