@@ -1,6 +1,6 @@
 # Pa Queue ka?
 
-Videoke for your home Wi-Fi. A laptop runs it, guests reserve YouTube songs from their phones, and a TV or the laptop plays them.
+Videoke for your home Wi-Fi. An Android TV or a laptop runs it, and guests reserve YouTube songs from their phones.
 Guests need no app and no account.
 
 <img src="desktop/icon.png" width="128" alt="Pa Queue ka app icon">
@@ -23,6 +23,9 @@ The apps are not signed, so the computer warns the first time:
 1. Open the app on the laptop. In Admin, choose a passcode.
 2. Put the TV app on the TV (below), open it and type the TV code from Admin. No TV? Use the menu Karaoke, Karaoke screen on the laptop.
 3. Guests join the same Wi-Fi and scan the QR code on the screen.
+4. To reserve, guests copy a link in YouTube and paste it on the page. Next songs lists the queue and Share shows the QR code.
+
+In Admin, drag a song to move it, swipe it left to remove it, or press Skip to end the one playing.
 
 Closing the windows leaves karaoke running. Use the PQ icon in the Mac menu bar or the Windows tray to see the
 current song and the next 10, open the windows again or quit.
@@ -30,9 +33,15 @@ current song and the next 10, open the windows again or quit.
 Keys on the laptop's karaoke screen: Enter pauses or resumes, Down then Enter skips, Esc goes back to the full song and then leaves full
 screen. Ctrl+1 and Ctrl+2 (Cmd on a Mac) show the karaoke screen and Admin.
 
+## Karaoke without a laptop
+
+The TV app can run karaoke by itself. On the first start, choose **On this TV** and scan the code on the TV to choose your admin
+passcode on your phone. To be asked again where karaoke runs, hold Back for two seconds while no song is playing.
+Forgot the passcode? Clear the app's data in the TV's settings. This also clears the queue.
+
 ## TV app
 
-On the TV, open `http://<laptop-ip>:3000/tv.apk` in a downloader app, typing the `http://` too. The admin page shows the exact address.
+On the TV, open `http://<laptop-ip>:3000/tv.apk` in a downloader app, typing the `http://` too. In Admin, **TV code** shows the exact address.
 Or copy the APK to a USB drive and open it with a file manager. Allow that app to install unknown apps when the TV asks.
 
 The TV app finds the laptop by itself and asks once for the TV code. On the remote, OK pauses or resumes, and starts at once during the
@@ -52,7 +61,7 @@ Needs Node 22 or later.
     npm start               # server only, then open http://localhost:3000/admin and /tv
     npm run app             # the laptop app
     npm test
-    tv-app/test.sh          # the same tests on the Java server that will run on the TV, needs a JDK
+    tv-app/test.sh          # the same tests on the Java server that runs on the TV, needs a JDK
     tv-app/build.sh         # writes tv-app/build/karaoke.apk, needs the Android SDK and a JDK
                             # ADBLOCK=1 adds an experimental ad blocker: against YouTube's terms, never in a release
     npm run installers      # writes the .dmg and .exe to desktop/dist; build the TV app first, it is included
