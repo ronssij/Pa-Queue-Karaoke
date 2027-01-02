@@ -62,6 +62,7 @@ final class KaraokeServer {
     private static final int HEARTBEAT_MS = 25000;
     private static final int MAX_PER_DEVICE = 20; // a page uses two or three
     private static final int MAX_CONNECTIONS = 300;
+    private static final String ALREADY_CHOSEN = "This karaoke already has a passcode. Reload the page to enter it.";
     private static final String HTML = "text/html; charset=utf-8";
 
     private final int port;
@@ -75,6 +76,11 @@ final class KaraokeServer {
     private Lock lock; // null until a passcode is chosen
     private String code;
     private int wrongCodes;
+    private String setupCode; // shown on the TV until a passcode is chosen
+    private int wrongSetups;
+    private int setupAsked; // goes up when a phone opens the page to choose the passcode
+    private volatile ServerSocket listening; // null while stopped
+    private String shownUrl; // in the latest state sent
     private int version; // goes up with every change, to wake the live updates
     private final Map<InetAddress, WrongLogins> wrongLogins = new HashMap<>();
     private final Object oneLogin = new Object();
@@ -106,13 +112,16 @@ final class KaraokeServer {
         if (queue.current == null && queue.waiting.isEmpty()) queue.reserved = 0; // a new night starts at number 1
         lock = loadPasscode();
         newCode();
+        setupCode = fourDigits();
     }
 
-    /** Returns once phones can connect. Fails if the port is taken. */
+    /** Returns once phones can connect. Does nothing if they already can. Fails if the port is taken. */
     void start() throws IOException {
+        if (listening != null) return;
         ServerSocket server = new ServerSocket();
         server.setReuseAddress(true);
         server.bind(new InetSocketAddress(port), 50);
+        listening = server;
         thread(() -> {
             while (true) {
                 Socket socket;
@@ -123,7 +132,29 @@ final class KaraokeServer {
         });
     }
 
+    /** Frees the port and lets every phone go. The evening stays saved, and start() goes on with the same codes. */
+    void stop() {
+        ServerSocket server = listening;
+        if (server == null) return;
+        listening = null;
+        try { server.close(); } catch (IOException e) { /* closed anyway */ }
+        synchronized (connections) {
+            for (Deque<Socket> device : connections.values()) for (Socket socket : device) close(socket);
+        }
+    }
+
+    /** The app came back on screen. Only someone at the TV can do that, so it unlocks setup with a new code. */
+    synchronized void reopened() {
+        if (lock != null || wrongSetups < MAX_WRONG_CODES) return;
+        setupCode = fourDigits();
+        wrongSetups = 0;
+        refresh();
+    }
+
     synchronized String code() { return code; }
+
+    /** Sends the new address if it changed. After switching on, a TV has none until it joins the Wi-Fi. */
+    synchronized void checkAddress() { if (!guestUrl().equals(shownUrl)) refresh(); }
 
     private static void thread(Runnable work) {
         Thread thread = new Thread(work, "karaoke");
@@ -140,6 +171,7 @@ final class KaraokeServer {
     /** A device with too many connections loses its oldest, so it can't use up the TV's memory. */
     private boolean admit(Socket socket) {
         synchronized (connections) {
+            if (listening == null) return false; // stopped just now
             Deque<Socket> mine = connections.computeIfAbsent(socket.getInetAddress(), a -> new ArrayDeque<>());
             if (mine.size() >= MAX_PER_DEVICE) close(mine.peekFirst()); // its thread then leaves the list
             if (mine.size() >= 2 * MAX_PER_DEVICE || open >= MAX_CONNECTIONS) return false;
@@ -342,6 +374,11 @@ final class KaraokeServer {
         Files.move(fresh.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
 
+    private synchronized void refresh() {
+        version++;
+        notifyAll();
+    }
+
     private synchronized void saveQueue() {
         try { save(queueFile, queue.toJson()); } catch (IOException e) { throw new UncheckedIOException(e); }
     }
@@ -380,8 +417,7 @@ final class KaraokeServer {
 
     /** Shown before it is saved, so the evening goes on even if the TV's storage is full. */
     private synchronized void changed() {
-        version++;
-        notifyAll();
+        refresh();
         saveQueue();
     }
 
@@ -409,9 +445,11 @@ final class KaraokeServer {
 
     private synchronized void newCode() {
         String old = code;
-        while (code == null || code.equals(old)) code = String.format(Locale.ROOT, "%04d", random.nextInt(10000));
+        while (code == null || code.equals(old)) code = fourDigits();
         wrongCodes = 0;
     }
+
+    private String fourDigits() { return String.format(Locale.ROOT, "%04d", random.nextInt(10000)); }
 
     private static byte[] hashOf(String passcode, byte[] salt, int rounds) {
         try {
@@ -462,11 +500,17 @@ final class KaraokeServer {
             case "GET /tv": page(exchange, controlsTv(exchange) ? "tv.html" : "pair.html", null); break;
             case "GET /admin":
                 if (isAdmin(exchange)) page(exchange, "admin.html", null);
-                else page(exchange, "passcode.html", hasPasscode() ? "enter" : exchange.isThisDevice() ? "choose" : "wait");
+                else if (hasPasscode()) page(exchange, "passcode.html", "enter");
+                else if (exchange.isThisDevice()) page(exchange, "passcode.html", "choose");
+                else {
+                    synchronized (this) { setupAsked++; refresh(); }
+                    page(exchange, "passcode.html", "choose setup");
+                }
                 break;
             case "GET /style.css": exchange.send(200, "text/css", "no-cache", readAll(pages.open("style.css"))); break;
             case "GET /videoke.js": exchange.send(200, "text/javascript; charset=utf-8", "no-cache", readAll(pages.open("videoke.js"))); break;
-            case "GET /qr.svg": exchange.send(200, "image/svg+xml", "no-store", qrSvg(guestUrl()).getBytes(StandardCharsets.UTF_8)); break;
+            case "GET /qr.svg": sendQr(exchange, guestUrl()); break;
+            case "GET /setup.svg": setupQr(exchange); break;
             case "GET /tv.apk": sendApk(exchange); break;
             case "GET /events": events(exchange); break;
             case "GET /code": onlyAdmin(exchange); sendCode(exchange); break;
@@ -476,6 +520,7 @@ final class KaraokeServer {
             case "POST /pair": pair(exchange); break;
             case "POST /songs": addSong(exchange); break;
             case "POST /move": move(exchange); break;
+            case "POST /remove": remove(exchange); break;
             case "POST /clear": clear(exchange); break;
             case "POST /next": next(exchange); break;
             default: throw new HttpError(404, "Not found.");
@@ -497,6 +542,20 @@ final class KaraokeServer {
             "content-length: " + apk.length() + "\r\ncontent-disposition: attachment; filename=\"karaoke.apk\"\r\n");
         Files.copy(apk.toPath(), exchange.socket.getOutputStream());
     }
+
+    private static void sendQr(Exchange exchange, String text) throws IOException {
+        exchange.send(200, "image/svg+xml", "no-store", qrSvg(text).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Opens the admin page with the setup code filled in. For the TV's own screen only. */
+    private void setupQr(Exchange exchange) throws IOException, HttpError {
+        String code = exchange.isThisDevice() ? setup() : null;
+        if (code == null || code.isEmpty()) throw new HttpError(404, "Not found.");
+        sendQr(exchange, guestUrl() + "/admin#" + code);
+    }
+
+    /** Null once there is a passcode. Empty after too many wrong codes. */
+    private synchronized String setup() { return lock != null ? null : wrongSetups < MAX_WRONG_CODES ? setupCode : ""; }
 
     private static String qrSvg(String text) {
         QrCode qr = QrCode.encodeText(text, QrCode.Ecc.MEDIUM);
@@ -530,7 +589,12 @@ final class KaraokeServer {
                 }
                 if (seen != version) {
                     seen = version;
-                    data = "data: " + Json.write(view(owner)) + "\n\n";
+                    Map<String, Object> view = view(owner);
+                    if (exchange.isThisDevice() && setup() != null) {
+                        view.put("setup", setup());
+                        view.put("setupAsked", setupAsked);
+                    }
+                    data = "data: " + Json.write(view) + "\n\n";
                 }
             }
             long now = System.nanoTime() / 1000000;
@@ -545,11 +609,11 @@ final class KaraokeServer {
 
     private synchronized Map<String, Object> view(String owner) {
         List<Object> waiting = new ArrayList<>();
-        for (Queue.Song song : queue.upcoming()) waiting.add(view(song, owner));
+        for (Queue.Song song : queue.waiting) waiting.add(view(song, owner));
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("current", queue.current == null ? null : view(queue.current, owner));
         view.put("queue", waiting);
-        view.put("url", guestUrl());
+        view.put("url", shownUrl = guestUrl());
         return view;
     }
 
@@ -618,6 +682,16 @@ final class KaraokeServer {
     }
 
     /** Drops the waiting songs. The one on stage plays on. */
+    private void remove(Exchange exchange) throws IOException, HttpError {
+        onlyAdmin(exchange);
+        Object id = exchange.json().get("id");
+        synchronized (this) {
+            if (!queue.waiting.removeIf(song -> song.id.equals(id))) throw new HttpError(404, "That song is no longer waiting.");
+            changed();
+        }
+        ok(exchange);
+    }
+
     private void clear(Exchange exchange) throws IOException, HttpError {
         onlyAdmin(exchange);
         exchange.json();
@@ -630,7 +704,7 @@ final class KaraokeServer {
 
     /** Used both when a song finishes and for the Skip button. */
     private void next(Exchange exchange) throws IOException, HttpError {
-        if (!controlsTv(exchange)) throw new HttpError(403, "Only the TV can do that.");
+        if (!controlsTv(exchange) && !isAdmin(exchange)) throw new HttpError(403, "Only the TV or the admin can do that.");
         Object id = exchange.json().get("id");
         synchronized (this) { if (queue.advance(String.valueOf(id))) changed(); }
         ok(exchange);
@@ -640,10 +714,14 @@ final class KaraokeServer {
 
     private synchronized boolean hasPasscode() { return lock != null; }
 
-    /** Only once, and only on the device karaoke runs on, so a guest can't get there first. */
+    /** Only once, and only with the code on the TV's screen, so a guest elsewhere can't get there first. */
     private void choosePasscode(Exchange exchange) throws IOException, HttpError {
-        Object passcode = exchange.json().get("passcode");
-        if (hasPasscode() || !exchange.isThisDevice()) throw new HttpError(403, "The passcode can only be chosen once, on the computer running karaoke.");
+        Map<?, ?> body = exchange.json();
+        Object passcode = body.get("passcode");
+        synchronized (this) {
+            if (lock != null) throw new HttpError(403, ALREADY_CHOSEN);
+            if (!exchange.isThisDevice()) checkSetupCode(body.get("code"));
+        }
         if (!(passcode instanceof String) || ((String) passcode).length() < MIN_PASSCODE) {
             throw new HttpError(400, "Use at least " + MIN_PASSCODE + " characters.");
         }
@@ -652,11 +730,19 @@ final class KaraokeServer {
         fresh.rounds = HASH_ROUNDS;
         fresh.hash = hashOf((String) passcode, fresh.salt, fresh.rounds);
         synchronized (this) {
-            if (lock != null) throw new HttpError(403, "The passcode can only be chosen once, on the computer running karaoke.");
+            if (lock != null) throw new HttpError(403, ALREADY_CHOSEN);
             lock = fresh;
             signIn(exchange);
+            refresh(); // the TV stops showing the setup code
         }
         ok(exchange);
+    }
+
+    private synchronized void checkSetupCode(Object given) throws HttpError {
+        if (wrongSetups >= MAX_WRONG_CODES) throw new HttpError(429, "Too many wrong codes. Leave karaoke on the TV and open it again for a new one.");
+        if (setupCode.equals(given)) return;
+        if (++wrongSetups == MAX_WRONG_CODES) refresh();
+        throw new HttpError(403, "Wrong code. Check the one on the TV.");
     }
 
     private synchronized void signIn(Exchange exchange) throws IOException {

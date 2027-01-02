@@ -18,36 +18,11 @@ export function parseVideoId(input) {
   return /^[\w-]{11}$/.test(id ?? '') ? id : null;
 }
 
-export const newState = () => ({ current: null, queue: [], turn: 0, lastTurn: {}, tvTokens: [], reserved: 0 });
-
-// Name is part of the key so people sharing a phone still take turns.
-const singer = (song) => `${song.owner}\n${song.name.toLowerCase()}`;
-
-// Songs the host placed come first, in that order. After them, whoever sang longest ago
-// goes next, and ties go to the song added first.
-export function upcoming(state) {
-  const last = { ...state.lastTurn };
-  let turn = state.turn;
-  const order = state.queue.filter((song) => song.placed);
-  const rest = state.queue.filter((song) => !song.placed);
-  for (const song of order) last[singer(song)] = ++turn;
-  while (rest.length) {
-    let next = 0;
-    rest.forEach((song, i) => {
-      if ((last[singer(song)] ?? 0) < (last[singer(rest[next])] ?? 0)) next = i;
-    });
-    const [song] = rest.splice(next, 1);
-    last[singer(song)] = ++turn;
-    order.push(song);
-  }
-  return order;
-}
+// The queue plays from the top: first come, first served, unless the host moves a song.
+export const newState = () => ({ current: null, queue: [], tvTokens: [], reserved: 0 });
 
 function playNext(state) {
-  state.current = upcoming(state)[0] ?? null;
-  if (!state.current) return;
-  state.queue = state.queue.filter((song) => song !== state.current);
-  state.lastTurn[singer(state.current)] = ++state.turn;
+  state.current = state.queue.shift() ?? null;
 }
 
 export function addSong(state, { videoId, title, name, owner }) {
@@ -65,17 +40,11 @@ export function removeSong(state, id, owner) {
   return true;
 }
 
-// Fixes the order from the top down to the moved song. Songs below keep taking turns,
-// so one move does not send every later guest to the back.
 export function moveSong(state, id, by) {
-  const order = upcoming(state);
-  const from = order.findIndex((song) => song.id === id);
+  const from = state.queue.findIndex((song) => song.id === id);
   if (from < 0) return false;
-  const to = Math.min(Math.max(from + by, 0), order.length - 1);
-  if (to === from) return true;
-  order.splice(to, 0, ...order.splice(from, 1));
-  for (const song of order.slice(0, Math.max(from, to) + 1)) song.placed = true;
-  state.queue = order;
+  const to = Math.min(Math.max(from + by, 0), state.queue.length - 1);
+  state.queue.splice(to, 0, ...state.queue.splice(from, 1));
   return true;
 }
 

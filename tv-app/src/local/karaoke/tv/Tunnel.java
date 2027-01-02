@@ -27,6 +27,10 @@ final class Tunnel {
         start(this::accept);
     }
 
+    void close() {
+        try { server.close(); } catch (IOException e) { /* closed anyway */ }
+    }
+
     void sendTo(String host) {
         mac = new InetSocketAddress(host, port);
     }

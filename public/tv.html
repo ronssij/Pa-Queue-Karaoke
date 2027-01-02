@@ -58,6 +58,7 @@
   #singer { font-size: calc(var(--u) * 4.6); line-height: 1.15; }
   #singer span, #singer::before { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   #song { font-size: calc(var(--u) * 1.9); color: var(--soft); }
+  #setup { font-size: calc(var(--u) * 1.6); color: var(--yellow); }
   #skip { font-size: calc(var(--u) * 1.8); padding: .6em 1.2em; border-radius: calc(var(--u) * .7); }
   #skip:focus { outline: calc(var(--u) * .5) solid var(--white); outline-offset: calc(var(--u) * .3); }
   .splash .bulbs { --bulb: calc(var(--u) * 1.2); padding: calc(var(--u) * 1.6); }
@@ -87,7 +88,7 @@
 <footer>
   <div class="bulbs" data-count="36" aria-hidden="true"></div>
   <span id="number"></span>
-  <div id="now"><div id="singer" class="lyric wipe"></div><p id="song" class="clip"></p></div>
+  <div id="now"><div id="singer" class="lyric wipe"></div><p id="song" class="clip"></p><p id="setup" hidden></p></div>
   <button id="skip" class="red">Skip song</button>
 </footer>
 <script src="/videoke.js"></script>
@@ -123,13 +124,14 @@ function draw() {
   $('cover').hidden = started && singing;
   $('count').hidden = phase !== 'intro';
   $('detail').hidden = phase === 'intro';
-  $('qr').hidden = !started || phase !== 'idle';
+  $('qr').hidden = !started || phase !== 'idle' || state.setup === '';
   if (phase === 'intro') {
     lyric('Get the mic!', $('headline'));
     led(String(count), $('count'));
   } else if (started && phase === 'idle') {
     lyric('Pa Queue ka?', $('headline'));
-    $('detail').textContent = 'Join this Wi‑Fi, then scan to reserve a song.';
+    if (state.setup === undefined) $('detail').textContent = 'Join this Wi‑Fi, then scan to reserve a song.';
+    else $('detail').replaceChildren(state.setup ? 'Host: scan with your phone to choose your admin passcode. Or open ' : '', ...setupWords());
   }
 
   $('url').textContent = state.url.replace('http://', '');
@@ -147,6 +149,14 @@ function draw() {
   songNumber(current, $('number'));
   lyric(current?.name ?? '', $('singer'));
   $('song').textContent = current?.title ?? '';
+  $('setup').hidden = state.setup === undefined;
+  if (state.setup !== undefined) $('setup').replaceChildren(state.setup ? 'Host: to choose your admin passcode, open ' : '', ...setupWords());
+}
+
+// Only karaoke that runs on a TV sends setup, and only until the host has chosen a passcode.
+function setupWords() {
+  if (!state.setup) return ['Too many wrong admin codes. Press Back, then open karaoke again for a new one.'];
+  return [el('strong', '', `${state.url.replace('http://', '')}/admin`), ' and enter ', el('strong', '', state.setup), '.'];
 }
 
 function sync() {
@@ -273,9 +283,13 @@ setInterval(() => {
 }, 500);
 
 new EventSource('/events').onmessage = ({ data }) => {
-  const { url } = state;
+  const { url, setup, setupAsked = 0 } = state;
   state = JSON.parse(data);
-  if (state.url !== url) $('qr').src = `/qr.svg?${Date.now()}`; // the Mac's address can change mid-party
+  // The address can change mid-party.
+  // Someone opened the admin page of a new TV: show them the code, even during a song.
+  if (state.setupAsked > setupAsked) menu = true;
+  if (setup !== undefined && state.setup === undefined) menu = false;
+  if (state.url !== url || state.setup !== setup) $('qr').src = `/${state.setup ? 'setup' : 'qr'}.svg?${Date.now()}`;
   sync();
 };
 </script>

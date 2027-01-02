@@ -1,7 +1,7 @@
 # Karaoke that runs on the TV
 
 Date: 2027-01-02
-Status: approved. Steps 1 and 2 done. The app can run karaoke itself, but nothing in it turns that on until step 3.
+Status: done. Released in 1.2.0, with version 1.5 of the TV app.
 
 Items marked **(proposal)** were not asked for; they are suggested defaults.
 
@@ -33,11 +33,12 @@ tests check both. `tv-app/test.sh` runs them, and also plays 200 random evenings
 ## How it works for people
 
 **First start.** The TV asks once: **Run karaoke on this TV**, or **Connect to a laptop or another TV**.
-It remembers the answer. **(proposal)** Holding Back for two seconds on the empty QR screen asks again.
+It remembers the answer. Holding Back for two seconds on the empty QR screen asks again. It does nothing during a song.
+A TV that already used a laptop is not asked, and keeps using it.
 
-**Setting the passcode (proposal).** The passcode is chosen on a phone, because typing on a remote is slow.
-Until there is one, the TV shows the Admin address and a 4-digit setup code. The phone enters that code and
-chooses the passcode. So only someone who can see the TV can claim it, and the code is gone after that.
+**Setting the passcode.** The passcode is chosen on a phone, because typing on a remote is slow.
+Until there is one, the TV shows the Admin address, a 4-digit setup code and a QR code that fills both in. The phone
+chooses the passcode. During a song, the code appears on the TV as soon as a phone opens Admin. So only someone who can see the TV can claim it, and the code is gone after that.
 
 **Forgot the passcode?** In the TV's settings, clear the app's data. This also clears the queue and disconnects other TVs.
 
@@ -49,7 +50,7 @@ chooses the passcode. So only someone who can see the TV can claim it, and the c
 
 ## Parts
 
-- `Queue.java`: turn order and link reading, the same rules as `queue.js`.
+- `Queue.java`: song order and link reading, the same rules as `queue.js`.
 - `Json.java`: a strict JSON reader and writer, so the code tested on the computer is exactly what runs on the TV.
 - `KaraokeServer.java`: a small web server with the same addresses and answers as `server.js`.
 - `MainActivity.java`: the first question, starting the server, announcing it on the Wi-Fi.
@@ -62,7 +63,7 @@ bare number address.
 
 ## Safety
 
-The same rules as the laptop: only the TV itself or a paired TV can skip, unknown website addresses are refused,
+The same rules as the laptop: only the TV itself, a paired TV or the admin can skip, unknown website addresses are refused,
 requests are size-limited, and five wrong codes or passcodes lock. The setup code locks after five wrong tries
 until the app is reopened. The passcode is stored only as a salted PBKDF2 hash, because Android has no
 built-in scrypt.
@@ -75,13 +76,30 @@ Measured on a TCL Smart TV Pro (Android 11, 4 cores, 2 GB memory), 2027-01-02, w
 
 - A full song played at 1920x1080 without a stall, and the next one started by itself. About 1% of frames were dropped.
 - It stayed smooth during 20 page loads at once and several passcode checks. 220 to 265 MB of memory stayed free.
-- One phone and a laptop reserved songs. A second real phone is still to be tried, in step 5.
+- One phone and a laptop reserved songs. A second real phone has not been tried.
 - The queue was back about 5 seconds after the app was restarted.
 - Checking a passcode took 7 seconds at 100,000 PBKDF2 rounds, so it now uses 10,000, which takes about half a second.
 
 **Ads:** YouTube listed none for the 8 videos tried in its embedded player on the Mac, or the one checked on the TV.
 An experimental ad blocker, `tv-app/experimental/adblock.js`, is only in apps built with `ADBLOCK=1`. It is against
 YouTube's terms, may stop working at any time, and never goes into a release.
+
+## Step 4 results
+
+Tried on the same TV on 2027-01-02.
+
+- Leaving the app lets phones go within a second. Opening it again takes about 2 seconds, and the song goes on from the same place.
+- After standby, karaoke came back by itself with the queue kept. Updating the app keeps the queue and the passcode too.
+- While open, the TV announces itself on the Wi-Fi like a laptop does, so another TV can find it.
+- Not tried: a real second TV. There was none, so connecting one is only covered by the shared server tests.
+
+## Step 5 results
+
+A shorter test than planned, accepted by the host as good enough. Tried on 2027-01-02, from a first start.
+
+- The passcode was chosen from a phone, and one song played from one phone for about 4.5 minutes. The app did not crash, and about 250 MB of memory stayed free at the lowest.
+- The host reported no problems.
+- Not tried: three songs in a row, a second phone, and the laptop closed. The laptop was on the whole time, though it ran no karaoke.
 
 ## Steps
 

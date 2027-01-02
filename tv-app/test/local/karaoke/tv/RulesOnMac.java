@@ -17,7 +17,7 @@ final class RulesOnMac {
         for (String line; (line = in.readLine()) != null; ) {
             Map<?, ?> step = (Map<?, ?>) Json.parse(line);
             Object result = null;
-            List<Queue.Song> order = queue.upcoming();
+            List<Queue.Song> order = queue.waiting;
             int at = step.get("at") == null ? 0 : ((Double) step.get("at")).intValue();
             String id = at < order.size() ? order.get(at).id : "none";
             switch ((String) step.get("op")) {
@@ -37,12 +37,11 @@ final class RulesOnMac {
                 default: throw new IllegalArgumentException(line);
             }
             List<Object> numbers = new ArrayList<>();
-            for (Queue.Song song : queue.upcoming()) numbers.add(song.no);
+            for (Queue.Song song : queue.waiting) numbers.add(song.no);
             Map<String, Object> answer = new LinkedHashMap<>();
             answer.put("result", result);
             answer.put("current", queue.current == null ? null : queue.current.no);
             answer.put("queue", numbers);
-            answer.put("turn", queue.turn);
             out.println(Json.write(answer));
         }
         out.flush();

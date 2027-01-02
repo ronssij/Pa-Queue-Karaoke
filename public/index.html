@@ -10,14 +10,42 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kanit:ital,wght@0,500;0,700;1,800&display=swap">
 <link rel="stylesheet" href="/style.css">
 <style>
-  .invite { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: 1rem; align-items: center; margin-bottom: 1.4rem; }
-  .invite img { display: block; width: 100%; border-radius: 8px; }
-  #url { font-weight: 700; color: var(--yellow); overflow-wrap: anywhere; }
-  .me { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
-  .me p { min-width: 0; }
-  #me { display: block; font-size: 1.35rem; line-height: 1.25; overflow-wrap: anywhere; }
-  .me button { flex: none; }
-  #offline { padding: .75rem 1.25rem; background: var(--yellow); color: var(--black); font-weight: 700; text-align: center; }
+  /* One screen: the song playing now, and a way to reserve. The queue opens as a screen of its own, the QR code as a sheet. */
+  body { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; background: linear-gradient(var(--blue), var(--navy)) fixed; }
+  #rename { max-width: 50%; }
+  main { box-sizing: border-box; width: 100%; flex: 1; display: flex; flex-direction: column; padding-bottom: max(1.25rem, env(safe-area-inset-bottom)); }
+  #page { flex: 1; display: flex; flex-direction: column; gap: 1.25rem; }
+  #who { margin-block: auto; }
+  #now { margin-block: auto; line-height: 1.2; }
+  #number { margin-bottom: 1.1rem; font-size: 3rem; }
+  #singer { display: block; font-size: 2.3rem; color: var(--yellow); overflow-wrap: anywhere; }
+  #song { margin-top: .4rem; font-size: 1.25rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  .field { position: relative; }
+  .field input { margin: 0; padding-right: 3.2rem; }
+  #clear { position: absolute; inset: 0 0 0 auto; width: 3rem; background: none; box-shadow: none; font-size: 1.6rem; line-height: 1; }
+  #clear:active { transform: none; }
+  #link:placeholder-shown ~ #clear, #link:not(:placeholder-shown) ~ #paste { display: none; }
+  #paste { position: absolute; inset: 0 0 0 auto; padding: 0 1rem; background: none; box-shadow: none; color: var(--blue); }
+  #paste:active { transform: none; }
+  .open { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .9rem; }
+  .status { position: static; margin: 0; padding: 0; background: none; }
+  .status:empty { display: none; }
+  #message { display: flex; align-items: end; min-height: 2.8em; } /* room for two lines, so nothing jumps */
+
+  #reserved { /* a whole screen, because the list can be long */
+    box-sizing: border-box; max-width: none; height: 100vh; height: 100dvh; max-height: none; border-radius: 0;
+    padding: 0 max(1.25rem, 50% - 15.75rem); overflow: hidden;
+  }
+  #reserved[open] { display: flex; flex-direction: column; }
+  /* Dragging the top bar would otherwise pull the page down and refresh it. */
+  html:has(#reserved[open]) { overflow: hidden; overscroll-behavior: none; }
+  #reserved .head { touch-action: none; }
+  #reserved > * { flex: none; }
+  #reserved #queue { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: max(1.5rem, env(safe-area-inset-bottom)); } /* only the list scrolls */
+  #reserved .head { padding-top: max(1.1rem, env(safe-area-inset-top)); }
+  #share { text-align: center; }
+  #qr { display: block; width: min(15rem, 100%); margin: .6rem auto 1.1rem; border-radius: 12px; }
+  #url { font-size: 1.3rem; font-weight: 700; color: var(--yellow); overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -27,13 +55,9 @@
   <div class="bulbs"></div>
 </div>
 <p id="offline" role="status" hidden>Lost the karaoke server. Reconnecting…</p>
-<header class="top">
-  <div class="bulbs" aria-hidden="true"></div>
+<header class="bar">
   <h1 class="lyric" data-text="Pa Queue ka?"><span>Pa Queue ka?</span></h1>
-  <div class="now" id="now">
-    <span id="number"></span>
-    <div><strong id="singer">The mic is free</strong><p id="song" class="clip">Reserve a song to start</p></div>
-  </div>
+  <button id="rename" class="white small clip" hidden></button>
 </header>
 <main>
   <form id="who" hidden>
@@ -44,42 +68,49 @@
     <button class="green big">Continue</button>
   </form>
 
-  <div id="page" hidden>
-  <div class="invite">
-    <img id="qr" src="/qr.svg" alt="QR code that opens this page">
-    <div>
-      <strong>Invite a friend</strong>
-      <p class="note">Scan this on the same Wi‑Fi, or open</p>
-      <p id="url"></p>
+  <div id="page" tabindex="-1" hidden>
+    <div id="now">
+      <span id="number"></span>
+      <strong id="singer">The mic is free</strong>
+      <p id="song">Reserve a song to start</p>
     </div>
-  </div>
-  <form id="add">
-    <div class="me">
-      <p><span class="note">Singing as</span> <strong id="me"></strong></p>
-      <button type="button" id="rename" class="white small">Change name</button>
+    <p id="message" class="status" role="status"></p>
+    <form id="add">
+      <div class="field">
+        <input id="link" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"
+          enterkeyhint="done" aria-label="YouTube link" placeholder="Paste a YouTube link" required>
+        <button type="button" id="paste" hidden>Paste</button>
+        <button type="button" id="clear" aria-label="Clear link">×</button>
+      </div>
+      <button class="green big">Reserve song</button>
+    </form>
+    <div class="open">
+      <button id="openQueue" class="white small" hidden></button>
+      <button id="openShare" class="white small">Share</button>
     </div>
-    <label>YouTube link
-      <input id="link" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"
-        enterkeyhint="done" placeholder="In YouTube: Share, Copy link" required>
-    </label>
-    <button class="green big">Reserve song</button>
-  </form>
-
-  <h2>Reserved songs</h2>
-  <p id="empty" class="note">No songs reserved. Singers take turns, so add as many as you like.</p>
-  <ol id="queue" class="list"></ol>
-
-  <p id="message" class="status" role="status"></p>
   </div>
 </main>
+
+<dialog tabindex="-1" id="reserved" aria-labelledby="reservedTitle">
+  <div class="head"><h2 id="reservedTitle">Next songs</h2><button class="white small close">Close</button></div>
+  <p id="queueMessage" class="status" role="status"></p>
+  <ol id="queue" class="list"></ol>
+</dialog>
+<dialog tabindex="-1" id="share" aria-labelledby="shareTitle">
+  <div class="head"><h2 id="shareTitle">Invite a friend</h2><button class="white small close">Close</button></div>
+  <img id="qr" src="/qr.svg" alt="QR code that opens this page">
+  <p class="note">Scan this on the same Wi‑Fi, or open</p>
+  <p id="url"></p>
+</dialog>
 <script src="/videoke.js"></script>
 <script>
 // The page opens once this phone has a name. It is remembered for next time.
 function enter(name) {
-  $('me').textContent = name;
+  $('rename').textContent = name;
+  $('rename').setAttribute('aria-label', `Singing as ${name}. Change name`);
   $('name').value = name;
   $('who').hidden = Boolean(name);
-  $('page').hidden = $('now').hidden = !name;
+  $('page').hidden = $('rename').hidden = !name;
 }
 enter(localStorage.getItem('name')?.trim() ?? '');
 
@@ -88,19 +119,17 @@ $('who').onsubmit = (event) => {
   const name = $('name').value.trim();
   localStorage.setItem('name', name);
   enter(name);
-  $('rename').focus();
+  $('page').focus();
 };
 $('rename').onclick = () => {
-  const name = $('me').textContent;
+  const name = $('rename').textContent;
   enter('');
   $('name').value = name;
   $('name').select();
 };
 
-function say(text, bad = false) {
-  $('message').textContent = text;
-  $('message').classList.toggle('bad', bad);
-}
+openSheet('openQueue', 'reserved', () => say('', false, 'queueMessage'));
+openSheet('openShare', 'share');
 
 async function call(method, path, body) {
   let res;
@@ -112,20 +141,63 @@ async function call(method, path, body) {
     throw new Error('Can’t reach the karaoke server. Check that you’re on the same Wi-Fi.');
   }
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error);
+  if (!res.ok) throw Object.assign(new Error(data.error), { status: res.status });
   return data;
 }
 
+$('clear').onclick = () => { $('link').value = ''; say(''); $('link').focus(); };
+// The clipboard API needs https, which a home server doesn't have. Safari still has this older way, and asks the guest first.
+// The page can't see whether a link was copied. Having left it, most likely for YouTube, is the best sign.
+// Kept for this tab, because a phone may reload the page on the way back.
+if (performance.getEntriesByType('navigation')[0]?.type === 'reload') sessionStorage.removeItem('left'); // refreshing isn't leaving
+const offerPaste = () => { $('paste').hidden = !sessionStorage.getItem('left') || !document.queryCommandSupported('paste'); };
+offerPaste();
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) sessionStorage.setItem('left', 'yes');
+  offerPaste();
+});
+
+// A used link is taken off the clipboard, so it isn't reserved twice. Anything else the guest copied stays.
+function clearClipboard() {
+  const wipe = (event) => { event.preventDefault(); event.clipboardData?.setData('text/plain', ''); };
+  for (const type of ['beforecopy', 'copy']) document.addEventListener(type, wipe);
+  document.execCommand('copy');
+  for (const type of ['beforecopy', 'copy']) document.removeEventListener(type, wipe);
+}
+$('paste').onclick = () => {
+  const link = $('link');
+  link.inputMode = 'none'; // no keyboard, which would cover the box
+  link.focus({ preventScroll: true });
+  document.execCommand('paste'); // waits for the guest's answer
+  link.blur();
+  link.inputMode = 'url';
+};
+// Pasting reserves straight away.
+$('link').onpaste = (event) => {
+  event.preventDefault();
+  const text = event.clipboardData.getData('text').trim();
+  sessionStorage.removeItem('left');
+  offerPaste();
+  if (!text) { say('No link to paste. In YouTube, tap Share, then Copy link.', true); return; }
+  $('link').value = text;
+  if (/youtu\.?be/.test(text)) clearClipboard(); // now, because it is only allowed during a tap
+  $('link').blur(); // puts the keyboard away
+  $('add').requestSubmit();
+};
 $('add').onsubmit = async (event) => {
   event.preventDefault();
   const button = $('add').querySelector('.big');
   button.disabled = true;
   say('Reserving…');
   try {
-    const { title, no } = await call('POST', '/songs', { name: $('me').textContent, link: $('link').value });
+    const { title, no } = await call('POST', '/songs', { name: $('rename').textContent, link: $('link').value });
     $('link').value = '';
-    say(`Reserved as number ${no}: ${title}`);
-  } catch (e) { say(e.message, true); }
+    sayBriefly(`Reserved as number ${no}: ${title}`, 'message');
+  } catch (e) {
+    // This link will never work. Other problems, such as lost Wi-Fi, keep it for another try.
+    if ([400, 422].includes(e.status)) $('link').value = '';
+    say(e.message, true);
+  }
   button.disabled = false;
 };
 
@@ -137,8 +209,8 @@ function row(song) {
     cancel.setAttribute('aria-label', `Cancel ${song.title}`);
     cancel.onclick = async () => {
       cancel.disabled = true;
-      try { await call('DELETE', `/songs/${song.id}`); say(`Cancelled ${song.title}`); }
-      catch (e) { say(e.message, true); cancel.disabled = false; }
+      try { await call('DELETE', `/songs/${song.id}`); for (const where of ['message', 'queueMessage']) sayBriefly(`Cancelled ${song.title}`, where); }
+      catch (e) { say(e.message, true, 'queueMessage'); cancel.disabled = false; }
     };
     li.append(cancel);
   }
@@ -146,7 +218,6 @@ function row(song) {
 }
 
 let shownUrl;
-songNumber(null, $('number'));
 const events = new EventSource('/events');
 events.onopen = () => { $('offline').hidden = true; };
 events.onerror = () => { $('offline').hidden = false; };
@@ -158,9 +229,12 @@ events.onmessage = ({ data }) => {
     $('qr').src = `/qr.svg?${Date.now()}`;
   }
   songNumber(current, $('number'));
+  $('number').hidden = !current;
   $('singer').textContent = !current ? 'The mic is free' : current.mine ? `You’re up, ${current.name}!` : `${current.name} is singing`;
   $('song').textContent = current?.title ?? 'Reserve a song to start';
-  $('empty').hidden = queue.length > 0;
+  $('openQueue').textContent = `Next songs (${queue.length})`;
+  $('openQueue').hidden = !queue.length;
+  if (!queue.length) $('reserved').close(); // nothing left to show
   $('queue').replaceChildren(...queue.map(row));
 };
 </script>

@@ -1,7 +1,6 @@
 package local.karaoke.tv;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -20,46 +19,14 @@ final class Queue {
     static final class Song {
         String id, videoId, title, name, owner;
         int no;
-        boolean placed; // by the host, so it no longer takes turns
-
-        // Name is part of the key so people sharing a phone still take turns.
-        String singer() { return owner + "\n" + name.toLowerCase(Locale.ROOT); }
     }
 
     Song current;
-    List<Song> waiting = new ArrayList<>();
+    final List<Song> waiting = new ArrayList<>(); // plays from the top
     final List<String> tvTokens = new ArrayList<>();
     int reserved;
-    int turn;
-    private final Map<String, Integer> lastTurn = new HashMap<>();
 
-    /** Songs the host placed, in that order, then whoever sang longest ago. */
-    List<Song> upcoming() {
-        Map<String, Integer> last = new HashMap<>(lastTurn);
-        int turn = this.turn;
-        List<Song> order = new ArrayList<>();
-        List<Song> rest = new ArrayList<>();
-        for (Song song : waiting) (song.placed ? order : rest).add(song);
-        for (Song song : order) last.put(song.singer(), ++turn);
-        while (!rest.isEmpty()) {
-            int next = 0;
-            for (int i = 1; i < rest.size(); i++) {
-                if (last.getOrDefault(rest.get(i).singer(), 0) < last.getOrDefault(rest.get(next).singer(), 0)) next = i;
-            }
-            Song song = rest.remove(next);
-            last.put(song.singer(), ++turn);
-            order.add(song);
-        }
-        return order;
-    }
-
-    private void playNext() {
-        List<Song> order = upcoming();
-        current = order.isEmpty() ? null : order.get(0);
-        if (current == null) return;
-        waiting.remove(current);
-        lastTurn.put(current.singer(), ++turn);
-    }
+    private void playNext() { current = waiting.isEmpty() ? null : waiting.remove(0); }
 
     /** Null when this phone already has the most songs allowed. */
     Song add(String videoId, String title, String name, String owner) {
@@ -83,15 +50,11 @@ final class Queue {
     }
 
     boolean move(String id, int by) {
-        List<Song> order = upcoming();
         int from = 0;
-        while (from < order.size() && !order.get(from).id.equals(id)) from++;
-        if (from == order.size()) return false;
-        int to = Math.min(Math.max(from + by, 0), order.size() - 1);
-        if (to == from) return true;
-        order.add(to, order.remove(from));
-        for (Song song : order.subList(0, Math.max(from, to) + 1)) song.placed = true;
-        waiting = order;
+        while (from < waiting.size() && !waiting.get(from).id.equals(id)) from++;
+        if (from == waiting.size()) return false;
+        int to = Math.min(Math.max(from + by, 0), waiting.size() - 1);
+        waiting.add(to, waiting.remove(from));
         return true;
     }
 
@@ -149,8 +112,6 @@ final class Queue {
         Map<String, Object> json = new LinkedHashMap<>();
         json.put("current", current == null ? null : toJson(current));
         json.put("queue", queue);
-        json.put("turn", turn);
-        json.put("lastTurn", lastTurn);
         json.put("tvTokens", tvTokens);
         json.put("reserved", reserved);
         return json;
@@ -164,7 +125,6 @@ final class Queue {
         json.put("title", song.title);
         json.put("name", song.name);
         json.put("owner", song.owner);
-        if (song.placed) json.put("placed", true);
         return json;
     }
 
@@ -175,10 +135,6 @@ final class Queue {
         if (json.get("current") != null) queue.current = song(json.get("current"));
         for (Object song : (List<?>) json.get("queue")) queue.waiting.add(song(song));
         for (Object token : (List<?>) json.get("tvTokens")) queue.tvTokens.add((String) token);
-        for (Map.Entry<?, ?> entry : ((Map<?, ?>) json.get("lastTurn")).entrySet()) {
-            queue.lastTurn.put((String) entry.getKey(), number(entry.getValue()));
-        }
-        queue.turn = number(json.get("turn"));
         queue.reserved = number(json.get("reserved"));
         return queue;
     }
@@ -194,7 +150,6 @@ final class Queue {
         song.title = json.get("title").toString();
         song.name = json.get("name").toString();
         song.owner = json.get("owner").toString();
-        song.placed = Boolean.TRUE.equals(json.get("placed"));
         return song;
     }
 }

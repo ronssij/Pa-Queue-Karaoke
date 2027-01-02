@@ -10,44 +10,72 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kanit:ital,wght@0,500;0,700;1,800&display=swap">
 <link rel="stylesheet" href="/style.css">
 <style>
-  .moves { grid-column: 1 / -1; display: flex; gap: .6rem; margin: .5rem 0 .25rem; }
-  .moves button:first-child { flex: 1; }
-  #clear { margin-top: 1.1rem; }
-  #code { margin: .5rem 0 .6rem; font-size: 3.2rem; min-height: 1.56em; }
+  /* One screen: the song playing now and the waiting songs. Only the list scrolls. The TV code opens as a sheet. */
+  html { overflow: hidden; overscroll-behavior: none; }
+  body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; background: linear-gradient(var(--blue), var(--navy)) fixed; }
+  main { box-sizing: border-box; width: 100%; flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 1.25rem; }
+  .now { grid-template-columns: auto minmax(0, 1fr) auto; margin: 1.2rem 0 1.4rem; }
+  .title { display: flex; justify-content: space-between; align-items: center; min-height: 44px; }
+  .title h2 { margin: 0; }
+  #clear { margin-right: -.85rem; background: none; box-shadow: none; color: var(--pink); }
+  #clear:active { transform: none; }
+  .list strong { display: block; }
+  #queue { position: relative; margin-inline: -.6rem; padding-inline: .6rem; flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; padding-bottom: max(1.5rem, env(safe-area-inset-bottom)); }
+  #queue li { padding: .6rem 0; border-color: rgb(255 255 255 / .14); }
+  #queue .held { position: relative; z-index: 1; margin-inline: -.6rem; padding-inline: .6rem; border-color: #0000; border-radius: 10px; background: var(--blue); box-shadow: 0 6px 18px rgb(0 0 0 / .5); }
+  #queue li { position: relative; touch-action: pan-y; -webkit-user-select: none; user-select: none; } /* up and down scrolls, sideways swipes */
+  .swiped::after {
+    content: 'Remove'; position: absolute; inset: 0 auto -2px 100%; width: 100%; display: flex; align-items: center; padding-left: 1rem;
+    background: #a3180f; font-weight: 700;
+  }
+  .swiped.sure::after { background: #ff6a5f; color: var(--black); } /* let go now and it is removed */
+  /* Three lines to drag by. The rest of the row still scrolls the list. */
+  .grip {
+    --bar: linear-gradient(var(--soft) 0 0); width: 3rem; height: 3rem; margin-right: -.75rem; box-shadow: none; cursor: grab;
+    background: var(--bar) 50% calc(50% - 6px) / 1.3rem 2px no-repeat, var(--bar) 50% 50% / 1.3rem 2px no-repeat, var(--bar) 50% calc(50% + 6px) / 1.3rem 2px no-repeat;
+    touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+  }
+  .grip:active { transform: none; box-shadow: none; }
+  .held .grip { cursor: grabbing; }
+  .status { position: static; margin: 0; }
+  .status:empty { display: none; }
+  #code { margin: .2rem 0 .6rem; font-size: 3.2rem; min-height: 1.56em; }
   #new { margin-top: .75rem; }
+  #tv h3 { margin-top: 1.6rem; font-size: 1.1rem; }
   #apk { margin-top: .4rem; font-size: 1.2rem; font-weight: 700; color: var(--yellow); overflow-wrap: anywhere; }
+  @media (max-height: 26rem) { .now { display: none; } } /* a phone on its side */
 </style>
 </head>
 <body>
-<header class="top">
-  <div class="bulbs" aria-hidden="true"></div>
+<p id="offline" role="status" hidden>Lost the karaoke server. Reconnecting…</p>
+<header class="bar">
   <h1 class="lyric" data-text="Admin"><span>Admin</span></h1>
+  <button id="openTv" class="white small">TV code</button>
+</header>
+<main>
   <div class="now">
     <span id="number"></span>
     <div><strong id="singer">The mic is free</strong><p id="song" class="clip"></p></div>
+    <button id="skip" class="white small" hidden>Skip</button>
   </div>
-</header>
-<main>
-  <h2 style="margin-top: 0">Reserved songs</h2>
-  <p id="hint" class="note"></p>
+  <div class="title"><h2 id="count">Next songs</h2><button id="clear" class="small" hidden>Clear queue</button></div>
+  <p id="message" class="status" role="status"></p>
+  <p id="empty" class="note" hidden>No songs waiting.</p>
   <ol id="queue" class="list"></ol>
-  <button id="clear" class="red small" hidden>Clear queue</button>
+</main>
 
-  <h2>TV code</h2>
+<dialog tabindex="-1" id="tv" aria-labelledby="tvTitle">
+  <div class="head"><h2 id="tvTitle">TV code</h2><button class="white small close">Close</button></div>
   <output id="code"></output>
   <p class="note">Type this on a TV to connect it. TVs that are already connected stay connected when you make a new code.</p>
   <button id="new" class="white small">Make a new code</button>
-
-  <h2>Install on another TV</h2>
+  <p id="tvMessage" class="status" role="status"></p>
+  <h3>Install on another TV</h3>
   <p class="note">On an Android or Google TV on this Wi-Fi, open this address in a downloader app. Type all of it, including http://. Install the app, then type the TV code.</p>
   <p id="apk"></p>
-
-  <p id="message" class="status" role="status"></p>
-</main>
+</dialog>
 <script src="/videoke.js"></script>
 <script>
-const say = (text) => { $('message').textContent = text; };
-
 async function call(path, body) {
   let res;
   try {
@@ -63,62 +91,166 @@ async function call(path, body) {
 
 // --- TV code
 
+openSheet('openTv', 'tv', () => say('', false, 'tvMessage'));
 async function showCode(body) {
   try {
     led((await call('/code', body)).code, $('code'));
-    if (body) say('New code ready. The old one no longer works.');
-  } catch (e) { say(e.message); }
+    if (body) say('New code ready. The old one no longer works.', false, 'tvMessage');
+  } catch (e) { say(e.message, true, 'tvMessage'); }
 }
 $('new').onclick = () => showCode({});
 
 // --- queue
 
+let queue = []; // as the server last sent it
+let drag = null; // the row being dragged
+let swipe = null; // the row being swiped away
+let current = null;
+
 $('clear').onclick = async () => {
   if (!confirm('Remove every waiting song, for all guests? The song playing now continues. This can’t be undone.')) return;
-  try { await call('/clear', {}); say('Queue cleared.'); }
-  catch (e) { say(e.message); }
+  try { await call('/clear', {}); sayBriefly('Queue cleared.'); }
+  catch (e) { say(e.message, true); }
 };
 
-function button(song, label, by, disabled, colour = 'white') {
-  const b = el('button', `${colour} small`, label);
-  b.dataset.key = `${song.id} ${label}`;
-  b.setAttribute('aria-label', `${label}: ${song.name}, ${song.title}`);
-  b.disabled = disabled;
-  b.onclick = async () => {
-    try { await call('/move', { id: song.id, by }); say(`Moved ${song.name}: ${song.title}`); }
-    catch (e) { say(e.message); }
-  };
-  return b;
+$('skip').onclick = async () => {
+  const { id, name, title } = current;
+  if (!confirm(`Skip ${name}’s song, ${title}?`)) return;
+  try { await call('/next', { id }); say(''); } // by its ID, so a song that just ended never skips the next one
+  catch (e) { say(e.message, true); }
+};
+
+async function remove(id) {
+  try { await call('/remove', { id }); say(''); }
+  catch (e) { say(e.message, true); draw(); }
 }
 
-function row(song, i, queue) {
+async function move(id, by) {
+  if (!by) return draw();
+  try { await call('/move', { id, by }); say(''); } // the new order then arrives like any other change
+  catch (e) { say(e.message, true); draw(); }
+}
+
+function row(song) {
   const li = el('li');
-  const moves = el('div', 'moves');
-  moves.append(
-    button(song, 'Sing next', -queue.length, i === 0, 'yellow'),
-    button(song, 'Up', -1, i === 0),
-    button(song, 'Down', 1, i === queue.length - 1),
-  );
-  li.append(songNumber(song), nameAndTitle(song), moves);
+  li.dataset.id = song.id;
+  const text = nameAndTitle(song);
+  text.firstChild.classList.add('clip');
+  const grip = el('button', 'grip');
+  grip.setAttribute('aria-label', `Move ${song.name}, ${song.title}. Drag, or press the up and down arrow keys. Press Delete to remove it.`);
+  grip.onpointerdown = (event) => {
+    if (drag || swipe || event.button) return;
+    drag = { li, y: event.clientY, hold: event.clientY - li.getBoundingClientRect().top };
+    li.classList.add('held');
+    follow();
+    track(event, ({ clientY }) => { drag.y = clientY; }, (up) => {
+      if (up) return drop();
+      drag = null;
+      draw();
+    });
+  };
+  grip.onkeydown = (event) => {
+    if (drag || swipe) return;
+    if (event.key === 'Delete' || event.key === 'Backspace') return remove(song.id);
+    const by = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (!by) return;
+    event.preventDefault();
+    move(song.id, by);
+  };
+  swipeable(li, song.id);
+  li.append(songNumber(song), text, grip);
   return li;
 }
 
+function swipeable(li, id) {
+  li.onpointerdown = (start) => {
+    if (drag || swipe || start.button || start.target.closest('.grip')) return;
+    track(start, ({ clientX, clientY }) => {
+      const by = clientX - start.clientX;
+      if (!swipe && !drag && li.isConnected && -by > 10 && -by > Math.abs(clientY - start.clientY)) {
+        swipe = li;
+        li.classList.add('swiped');
+      }
+      if (swipe !== li) return;
+      li.style.transform = `translateX(${Math.min(by, 0)}px)`;
+      li.classList.toggle('sure', -by > li.offsetWidth * .4);
+    }, async (up) => {
+      if (swipe !== li) return;
+      const sure = up && li.classList.contains('sure');
+      await li.animate([{}, { transform: sure ? 'translateX(-100%)' : 'none' }], { duration: 150, fill: 'forwards' }).finished;
+      swipe = null;
+      if (sure) remove(id); // gone for real once the server sends the new list
+      else draw();
+    });
+  };
+}
+
+// Follows one finger or the mouse until it lifts, also outside the row it started on.
+function track({ pointerId }, moved, ended) {
+  const stop = new AbortController();
+  const on = (type, then) => addEventListener(type, (event) => { if (event.pointerId === pointerId) then(event); }, { signal: stop.signal });
+  on('pointermove', moved);
+  for (const type of ['pointerup', 'pointercancel']) on(type, () => { stop.abort(); ended(type === 'pointerup'); });
+}
+
+function draw() {
+  if (drag || swipe) return; // the newest list is drawn when the finger lifts
+  const list = $('queue');
+  const focused = document.activeElement?.closest('#queue li');
+  const at = [...list.children].indexOf(focused);
+  list.replaceChildren(...queue.map(row));
+  // Rebuilding the list drops keyboard focus, so put it back on the same song, or the one that took its place.
+  if (focused) (list.querySelector(`[data-id="${focused.dataset.id}"]`) ?? list.children[at] ?? list.lastChild)?.querySelector('.grip').focus();
+}
+
+// Runs for every frame of a drag: the row stays under the finger and the others make room.
+function follow() {
+  if (!drag) return;
+  const { li, y, hold } = drag;
+  const list = $('queue'), box = list.getBoundingClientRect();
+  const edge = Math.min(y - box.top - 50, 0) || Math.max(y - box.bottom + 50, 0); // near an edge, the list scrolls
+  list.scrollTop += Math.max(-12, Math.min(edge / 5, 12));
+  const top = Math.max(0, Math.min(y - hold - box.top, box.height - li.offsetHeight)) + list.scrollTop;
+  for (let next; (next = li.nextElementSibling) && top > li.offsetTop + next.offsetHeight / 2;) { li.before(next); slide(next, li.offsetHeight); }
+  for (let before; (before = li.previousElementSibling) && top < li.offsetTop - before.offsetHeight / 2;) { li.after(before); slide(before, -li.offsetHeight); }
+  li.style.transform = `translateY(${top - li.offsetTop}px)`;
+  requestAnimationFrame(follow);
+}
+function slide(li, from) {
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) li.animate([{ transform: `translateY(${from}px)` }, { transform: 'none' }], 150);
+}
+
+function drop() {
+  const { li } = drag;
+  drag = null;
+  li.classList.remove('held');
+  li.style.transform = '';
+  // Songs may have come or gone during the drag, so count from the song above in the newest list.
+  const ids = queue.map((song) => song.id);
+  const from = ids.indexOf(li.dataset.id);
+  if (from < 0) return draw(); // it is being sung
+  ids.splice(from, 1);
+  let above = li.previousElementSibling;
+  while (above && !ids.includes(above.dataset.id)) above = above.previousElementSibling;
+  const to = above ? ids.indexOf(above.dataset.id) + 1 : 0;
+  move(li.dataset.id, to - from);
+}
+
 const events = new EventSource('/events');
-events.onopen = () => { say(''); showCode(); }; // a server restart changes the code
-events.onerror = () => say('Lost the server. Reconnecting…');
+events.onopen = () => { $('offline').hidden = true; showCode(); }; // a server restart changes the code
+events.onerror = () => { $('offline').hidden = false; };
 events.onmessage = ({ data }) => {
-  const { current, queue, url } = JSON.parse(data);
-  $('apk').textContent = `${url}/tv.apk`;
+  const state = JSON.parse(data);
+  ({ current, queue } = state);
+  $('apk').textContent = `${state.url}/tv.apk`;
   songNumber(current, $('number'));
+  $('number').hidden = $('skip').hidden = !current;
   $('singer').textContent = current ? `${current.name} is singing` : 'The mic is free';
-  $('song').textContent = current?.title ?? '';
-  $('hint').textContent = !queue.length ? 'No songs reserved.'
-    : 'Songs you move stay where you put them. The ones below keep taking turns.';
+  scrolling($('song'), current?.title ?? '');
+  $('count').textContent = queue.length ? `Next songs (${queue.length})` : 'Next songs';
+  $('empty').hidden = queue.length > 0;
   $('clear').hidden = !queue.length;
-  const focused = document.activeElement?.dataset.key;
-  $('queue').replaceChildren(...queue.map(row));
-  // Rebuilding the list drops keyboard focus, so put it back on the same song.
-  if (focused) document.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
+  draw();
 };
 </script>
 </body>

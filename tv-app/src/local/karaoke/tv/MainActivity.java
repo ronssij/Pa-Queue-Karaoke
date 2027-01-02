@@ -2,7 +2,10 @@ package local.karaoke.tv;
 
 import android.app.Activity;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
@@ -10,8 +13,11 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.text.SpannableString;
+import android.text.style.RelativeSizeSpan;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
@@ -25,6 +31,7 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -48,26 +55,39 @@ public class MainActivity extends Activity {
     private static final String TAG = "karaoke";
     private static final int CHECK_MS = 3000;
     private static final int HELP_AFTER_MS = 5000;
+    private static final int HOLD_BACK_MS = 2000;
 
     private static final int PORT = 3000;
     private static final String HERE = "http://localhost:" + PORT;
 
     private static Tunnel tunnel; // shared, because a restarted screen can overlap the old one
-    private static KaraokeServer server; // shared too, and runs until Android ends the app
+    private static KaraokeServer server; // shared too. Runs only while the app is on screen
+
+    private static final int R_HERE = 1, R_ELSEWHERE = 2; // view ids
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
     private NsdManager nsd;
     private NsdManager.DiscoveryListener discovery;
+    private NsdManager.RegistrationListener announcement;
     private WebView web;
+    private View question;
     private View search;
     private TextView title;
-    private View help;
+    private TextView advice;
+    private EditText address;
     private TextView message;
     private final Runnable showHelp = () -> {
-        title.setText("Looking for karaoke");
-        help.setVisibility(View.VISIBLE);
-        help.requestFocus();
+        if (question.getVisibility() == View.VISIBLE) return;
+        boolean here = runsHere();
+        title.setText(here ? "Karaoke can’t start on this TV" : "Looking for karaoke");
+        advice.setText((here ? "Restart the TV, then open karaoke again."
+            : "Open karaoke on the computer or the other TV. Both need the same Wi-Fi.")
+            + "\nTo choose again where karaoke runs, hold Back for two seconds.");
+        advice.setVisibility(View.VISIBLE);
+        address.setVisibility(here ? View.GONE : View.VISIBLE);
+        message.setVisibility(here ? View.GONE : View.VISIBLE);
+        if (!here) address.requestFocus();
     };
 
     // Announced or typed addresses, newest first. All are tried: one may be a computer that has since left.
@@ -75,6 +95,7 @@ public class MainActivity extends Activity {
     private volatile String loaded; // address whose TV page is on screen
     private String page = "";       // the same Mac, as the web view reaches it
     private volatile Thread checker;
+    private boolean held; // Back is being held down
 
     @Override
     protected void onCreate(Bundle state) {
@@ -86,9 +107,11 @@ public class MainActivity extends Activity {
         nsd = getSystemService(NsdManager.class);
         web = webView();
         search = searchScreen();
+        question = questionScreen();
         FrameLayout root = new FrameLayout(this);
         root.addView(web);
         root.addView(search);
+        root.addView(question);
         setContentView(root);
         showSearch();
     }
@@ -97,16 +120,38 @@ public class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         web.onResume();
-        discover();
+        synchronized (MainActivity.class) { if (server != null) server.reopened(); }
+        if (isAnswered()) connect();
+        else ask();
+    }
+
+    private void connect() {
+        question.setVisibility(View.GONE);
+        if (loaded == null) showSearch();
+        if (runsHere()) announce();
+        else discover();
         checker = new Thread(this::keepConnected);
         checker.start();
     }
 
+    private void disconnect() {
+        if (checker != null) checker.interrupt();
+        checker = null;
+        if (discovery != null) {
+            try { nsd.stopServiceDiscovery(discovery); } catch (IllegalArgumentException e) { /* it never started */ }
+        }
+        discovery = null;
+        if (announcement != null) {
+            try { nsd.unregisterService(announcement); } catch (IllegalArgumentException e) { /* it never started */ }
+        }
+        announcement = null;
+    }
+
     @Override
     protected void onStop() {
-        checker.interrupt();
-        checker = null;
-        try { nsd.stopServiceDiscovery(discovery); } catch (IllegalArgumentException e) { /* it never started */ }
+        disconnect();
+        // Android may freeze an app that isn't on screen. Phones would then wait for answers that never come.
+        synchronized (MainActivity.class) { if (server != null) server.stop(); }
         web.onPause(); // silences the song when leaving the app
         CookieManager.getInstance().flush(); // the pairing
         super.onStop();
@@ -119,16 +164,70 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    /** Back first closes the singer panel on the page. With no panel open it leaves the app. */
+    /**
+     * Back first closes the singer panel on the page. With no panel open it leaves the app, as the Home
+     * button does, so the song goes on from the same place. Before Android 12, Back would close the screen.
+     */
     @Override
     public void onBackPressed() {
-        if (loaded == null) { super.onBackPressed(); return; }
+        if (loaded == null) { moveTaskToBack(true); return; }
         web.evaluateJavascript("window.hidePanel ? hidePanel() : false", hidden -> {
-            if (!"true".equals(hidden)) super.onBackPressed();
+            if (!"true".equals(hidden)) moveTaskToBack(true);
         });
     }
 
-    // --- finding the Mac ---------------------------------------------------
+    /** Holding Back asks again where karaoke runs, unless someone is singing. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && question.getVisibility() != View.VISIBLE) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                if (event.getRepeatCount() == 0) held = false;
+                else if (!held && event.getEventTime() - event.getDownTime() >= HOLD_BACK_MS) {
+                    held = true;
+                    if (loaded == null) ask();
+                    // The TV code page has no phase.
+                    else web.evaluateJavascript("typeof phase === 'undefined' || phase === 'idle'", empty -> { if ("true".equals(empty)) ask(); });
+                }
+                if (event.getRepeatCount() > 0) return true;
+            }
+        }
+        // Letting go after holding is not a press.
+        if (held && event.getKeyCode() == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+            held = false;
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    // --- where karaoke runs ------------------------------------------------
+
+    /** A TV that has used a laptop before keeps doing so without being asked. */
+    private boolean isAnswered() { return prefs.contains("here") || prefs.contains("server"); }
+
+    private boolean runsHere() { return prefs.getBoolean("here", false); }
+
+    private void ask() {
+        disconnect();
+        ui.removeCallbacks(showHelp);
+        loaded = null;
+        web.loadUrl("about:blank");
+        web.setVisibility(View.INVISIBLE);
+        search.setVisibility(View.GONE);
+        question.setVisibility(View.VISIBLE);
+        question.findViewById(runsHere() || !isAnswered() ? R_HERE : R_ELSEWHERE).requestFocus();
+    }
+
+    private void answer(boolean here) {
+        prefs.edit().putBoolean("here", here).apply();
+        // Both use the same port on this TV, so the other one has to let go of it first.
+        synchronized (MainActivity.class) {
+            if (here && tunnel != null) { tunnel.close(); tunnel = null; }
+            if (!here && server != null) { server.stop(); server = null; }
+        }
+        connect();
+    }
+
+    // --- finding karaoke ---------------------------------------------------
 
     /**
      * Runs while the app is on screen. The current address is kept as long as it
@@ -136,8 +235,9 @@ public class MainActivity extends Activity {
      * at the same address needs nothing here: the page reconnects by itself.
      */
     private void keepConnected() {
-        boolean here = prefs.getBoolean("here", false); // nothing sets this yet: step 3 of the TV-only plan
-        while (checker == Thread.currentThread()) {
+        Thread me = Thread.currentThread();
+        boolean here = runsHere();
+        while (checker == me) {
             String next;
             if (here) {
                 next = runHere() ? HERE : null;
@@ -145,20 +245,19 @@ public class MainActivity extends Activity {
                 String current = loaded != null ? loaded : prefs.getString("server", null);
                 next = answers(current) ? current : firstAnswering(found);
             }
-            if (next != null && !next.equals(loaded)) ui.post(() -> open(next));
+            if (next != null && !next.equals(loaded)) ui.post(() -> { if (checker == me) open(next); });
             try { Thread.sleep(CHECK_MS); } catch (InterruptedException e) { return; }
         }
     }
 
-    /** Starts karaoke on this TV, once. False if it can't start, which is tried again. */
+    /** Starts karaoke on this TV if it isn't running. False if it can't start, which is tried again. */
     private boolean runHere() {
         synchronized (MainActivity.class) {
-            if (server != null) return true;
+            if (!runsHere() || checker != Thread.currentThread()) return false; // the answer changed, or the app was left just now
             try {
-                KaraokeServer fresh = new KaraokeServer(PORT, getFilesDir(), getApplicationContext().getAssets()::open, new File(getPackageCodePath()));
-                fresh.start();
-                server = fresh;
-                Log.i(TAG, "karaoke runs on this TV at " + fresh.guestUrl());
+                if (server == null) server = new KaraokeServer(PORT, getFilesDir(), getApplicationContext().getAssets()::open, new File(getPackageCodePath()));
+                server.start();
+                server.checkAddress();
                 return true;
             } catch (IOException e) {
                 Log.w(TAG, "can't run karaoke here: " + e);
@@ -185,6 +284,21 @@ public class MainActivity extends Activity {
         } finally {
             if (http != null) http.disconnect();
         }
+    }
+
+    /** Lets other TVs find karaoke on this one, like a laptop does. */
+    private void announce() {
+        NsdServiceInfo info = new NsdServiceInfo();
+        info.setServiceName("Pa Queue ka? TV"); // Android adds a number if another TV has the same name
+        info.setServiceType("_karaoke._tcp");
+        info.setPort(PORT);
+        announcement = new NsdManager.RegistrationListener() {
+            @Override public void onServiceRegistered(NsdServiceInfo service) { Log.i(TAG, "announced as " + service.getServiceName()); }
+            @Override public void onRegistrationFailed(NsdServiceInfo service, int error) { Log.w(TAG, "not announced " + error); }
+            @Override public void onServiceUnregistered(NsdServiceInfo service) { }
+            @Override public void onUnregistrationFailed(NsdServiceInfo service, int error) { }
+        };
+        nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, announcement);
     }
 
     private void discover() {
@@ -252,7 +366,9 @@ public class MainActivity extends Activity {
         search.setVisibility(View.VISIBLE);
         // Karaoke usually answers within a second or two, so the help waits.
         title.setText("Pa Queue ka?");
-        help.setVisibility(View.GONE);
+        advice.setVisibility(View.GONE);
+        address.setVisibility(View.GONE);
+        message.setVisibility(View.GONE);
         ui.removeCallbacks(showHelp);
         ui.postDelayed(showHelp, HELP_AFTER_MS);
     }
@@ -311,20 +427,13 @@ public class MainActivity extends Activity {
     }
 
     private View searchScreen() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setGravity(Gravity.CENTER);
-        box.setPadding(96, 48, 96, 48);
-        box.setBackgroundColor(Color.rgb(0x12, 0x26, 0xd4));
+        LinearLayout box = blueScreen();
         title = text("", 40);
         box.addView(title);
+        advice = text("", 20);
+        box.addView(advice);
 
-        LinearLayout more = new LinearLayout(this);
-        more.setOrientation(LinearLayout.VERTICAL);
-        more.setGravity(Gravity.CENTER);
-        more.addView(text("Open karaoke on the computer. The TV and the computer need the same Wi-Fi.", 20));
-
-        EditText address = new EditText(this);
+        address = new EditText(this);
         address.setHint("Or type the address, like 192.168.1.20:3000");
         address.setHintTextColor(Color.rgb(0xcc, 0xd2, 0xff));
         address.setTextColor(Color.WHITE);
@@ -340,11 +449,57 @@ public class MainActivity extends Activity {
             message.setText("Trying " + server.replace("http://", "") + ". If nothing happens, check the address.");
             return false; // lets the keyboard close
         });
-        more.addView(address, new LinearLayout.LayoutParams(900, LinearLayout.LayoutParams.WRAP_CONTENT));
+        box.addView(address, new LinearLayout.LayoutParams(900, LinearLayout.LayoutParams.WRAP_CONTENT));
         message = text("", 18);
-        more.addView(message);
-        help = more;
-        box.addView(help);
+        box.addView(message);
+        return box;
+    }
+
+    private View questionScreen() {
+        LinearLayout box = blueScreen();
+        box.addView(text("Where should karaoke run?", 40));
+        box.addView(choice(R_HERE, "On this TV", "Nothing else needed. Guests use their phones.", true));
+        box.addView(choice(R_ELSEWHERE, "On a laptop or another TV", "This TV only shows the songs.", false));
+        box.setVisibility(View.GONE);
+        return box;
+    }
+
+    private View choice(int id, String name, String meaning, boolean here) {
+        Button button = new Button(this);
+        SpannableString label = new SpannableString(name + "\n" + meaning);
+        label.setSpan(new RelativeSizeSpan(.65f), name.length(), label.length(), 0);
+        button.setId(id);
+        button.setText(label);
+        button.setTextSize(28);
+        button.setAllCaps(false);
+        button.setTextColor(new ColorStateList(new int[][] {{android.R.attr.state_focused}, {}}, new int[] {Color.BLACK, Color.WHITE}));
+        StateListDrawable back = new StateListDrawable();
+        back.addState(new int[] {android.R.attr.state_focused}, rounded(Color.rgb(0xff, 0xe5, 0x00)));
+        back.addState(new int[] {}, rounded(Color.rgb(0x06, 0x0d, 0x5e)));
+        button.setBackground(back);
+        button.setOnClickListener(view -> answer(here));
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(520), LinearLayout.LayoutParams.WRAP_CONTENT);
+        size.topMargin = dp(16);
+        button.setPadding(dp(24), dp(16), dp(24), dp(16));
+        button.setLayoutParams(size);
+        return button;
+    }
+
+    private GradientDrawable rounded(int color) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(12));
+        return shape;
+    }
+
+    private int dp(int size) { return Math.round(size * getResources().getDisplayMetrics().density); }
+
+    private LinearLayout blueScreen() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(96, 48, 96, 48);
+        box.setBackgroundColor(Color.rgb(0x12, 0x26, 0xd4));
         return box;
     }
 

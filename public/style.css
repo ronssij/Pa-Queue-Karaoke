@@ -83,8 +83,33 @@ input::placeholder { color: #5b5f7a; opacity: 1; }
 }
 .list .led { font-size: 1.35rem; }
 .list strong { font-size: 1.1rem; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: no-preference) {
+  .marquee { text-overflow: clip; -webkit-mask: linear-gradient(90deg, #000 calc(100% - 1.5rem), #0000); mask: linear-gradient(90deg, #000 calc(100% - 1.5rem), #0000); }
+  .marquee span { display: inline-block; transform: translateX(calc(var(--run) * (-50% - 1.5rem))); animation: marquee linear infinite; } /* half of both copies and the space between */
+  .marquee span::after { content: attr(data-again); content: attr(data-again) / ""; padding-left: 3rem; }
+}
+/* Animates a number, not the transform: Safari gives a moving transform its own layer, and may fill only the part that showed first. */
+@property --run { syntax: '<number>'; inherits: false; initial-value: 0; }
+@keyframes marquee { 0%, 15% { --run: 0; } to { --run: 1; } }
 .list p, .note { color: var(--soft); }
 label .note { display: block; font-weight: 500; }
 .status { position: sticky; bottom: 0; margin-top: 1rem; padding: .6rem 0; background: var(--navy); font-weight: 700; color: var(--yellow); }
 .status.bad { color: var(--pink); }
 .status:empty { visibility: hidden; }
+
+/* Top bar, and sheets that slide up over the page */
+.bar { width: 100%; max-width: 34rem; margin-inline: auto; display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 1rem 1.25rem 0; }
+.bar h1 { flex: none; font-size: 1.35rem; }
+#offline { padding: .75rem 1.25rem; background: var(--yellow); color: var(--black); font-weight: 700; text-align: center; }
+dialog {
+  width: 100%; max-width: 34rem; max-height: 85vh; max-height: 85dvh; margin: auto auto 0; border: 0; border-radius: 20px 20px 0 0;
+  background: var(--navy); color: var(--white); overflow-y: auto; overscroll-behavior: contain;
+  padding: 0 1.25rem max(1.5rem, env(safe-area-inset-bottom));
+}
+dialog[open] { animation: rise .2s ease-out; }
+dialog:focus-visible, #page:focus-visible { outline: none; } /* they get focus when they open, in place of their first button */
+dialog::backdrop { background: rgb(0 0 0 / .6); }
+@keyframes rise { from { transform: translateY(100%); } }
+@media (prefers-reduced-motion: reduce) { dialog[open] { animation: none; } }
+.head { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: center; padding: 1.1rem 0 .8rem; background: var(--navy); }
+main .head h2, .head h2 { margin: 0; font-size: 1.35rem; color: var(--yellow); }

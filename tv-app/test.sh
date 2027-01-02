@@ -6,4 +6,4 @@ OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 javac --release 17 -d "$OUT" $(find tv-app/src/io tv-app/test -name '*.java') \
   tv-app/src/local/karaoke/tv/Json.java tv-app/src/local/karaoke/tv/Queue.java tv-app/src/local/karaoke/tv/KaraokeServer.java
-KARAOKE_JAVA="$OUT" node --test --test-timeout=30000 server.test.js tv-app/test/rules.test.js
+KARAOKE_JAVA="$OUT" node --test --test-timeout=30000 server.test.js tv-app/test/rules.test.js tv-app/test/setup.test.js

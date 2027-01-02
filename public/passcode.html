@@ -10,20 +10,26 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kanit:ital,wght@0,500;0,700;1,800&display=swap">
 <link rel="stylesheet" href="/style.css">
 <style>
+  /* Looks like the admin page it opens, and the name screen guests see first. */
+  body { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; background: linear-gradient(var(--blue), var(--navy)) fixed; }
+  main { box-sizing: border-box; width: 100%; flex: 1; display: flex; flex-direction: column; justify-content: center; }
   form p { min-height: 1.4em; font-weight: 700; color: var(--pink); }
-  /* The server puts one of these classes on the body. */
-  body:not(.choose) .choose, body:not(.enter) .enter, body:not(.wait) .wait, body.wait form { display: none; }
+  /* The server puts one of these classes on the body. A TV adds setup, for choosing on a phone. */
+  body:not(.setup) .setup, body:not(.choose) .choose, body:not(.enter) .enter, body:not(.wait) .wait, body.wait form { display: none; }
 </style>
 </head>
 <body>
-<header class="top">
-  <div class="bulbs" aria-hidden="true"></div>
-  <h1 class="lyric" data-text="Pa Queue ka?"><span>Pa Queue ka?</span></h1>
+<header class="bar">
+  <h1 class="lyric" data-text="Admin"><span>Admin</span></h1>
 </header>
 <main>
   <h2 class="wait" style="margin-top: 0">No admin passcode yet</h2>
   <p class="wait">On the computer running karaoke, open <strong id="mac"></strong> and choose one. Then reload this page.</p>
   <form>
+    <label class="setup">Code on the TV
+      <span class="note">It’s on the TV screen now.</span>
+      <input id="code" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required>
+    </label>
     <label>
       <span class="choose">Choose an admin passcode</span><span class="enter">Admin passcode</span>
       <span class="note"><span class="choose">You’ll need it to open this page on any device. Use at least 6 characters, and not a password you use elsewhere.</span><span class="enter">This device will stay signed in.</span></span>
@@ -37,18 +43,26 @@
 <script>
 const choosing = document.body.classList.contains('choose');
 $('mac').textContent = `localhost:${location.port}/admin`;
+const setup = document.body.classList.contains('setup');
+$('code').disabled = !setup;
+// The QR code on the TV has the code after the #. Taken out of the address, as it works only once.
+if (setup && /^#\d{4}$/.test(location.hash)) {
+  $('code').value = location.hash.slice(1);
+  history.replaceState(null, '', '/admin');
+}
+if (setup && !$('code').value) $('code').focus();
 $('passcode').autocomplete = choosing ? 'new-password' : 'current-password';
 document.querySelector('form').onsubmit = async (event) => {
   event.preventDefault();
   try {
     const res = await fetch(choosing ? '/passcode' : '/login', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ passcode: $('passcode').value }),
+      body: JSON.stringify({ passcode: $('passcode').value, code: setup ? $('code').value : undefined }),
     });
     if (res.ok) return location.reload();
     $('message').textContent = (await res.json()).error;
-    $('passcode').select();
-  } catch { $('message').textContent = 'Can’t reach karaoke. Check that it’s open on the computer.'; }
+    (res.status === 400 || !setup ? $('passcode') : $('code')).select();
+  } catch { $('message').textContent = 'Can’t reach karaoke. Check that it’s still open.'; }
 };
 </script>
 </body>

@@ -6,7 +6,7 @@ import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
-import { addSong, advance, moveSong, newState, parseVideoId, removeSong, upcoming, MAX_WAITING } from './queue.js';
+import { addSong, advance, moveSong, newState, parseVideoId, removeSong, MAX_WAITING } from './queue.js';
 
 const ROOT = import.meta.dirname;
 const PORT = Number(process.env.PORT) || 3000;
@@ -91,7 +91,7 @@ function send(res, owner) {
   const view = (song) => song && {
     id: song.id, no: song.no, videoId: song.videoId, title: song.title, name: song.name, mine: song.owner === owner,
   };
-  const data = { current: view(state.current), queue: upcoming(state).map(view), url: guestUrl() };
+  const data = { current: view(state.current), queue: state.queue.map(view), url: guestUrl() };
   res.write(`data: ${JSON.stringify(data)}\n\n`);
 }
 
@@ -283,6 +283,16 @@ const routes = {
   },
 
   // Drops the waiting songs. The one on stage plays on.
+  'POST /remove': async (req, res) => {
+    onlyAdmin(req);
+    const { id } = await readJson(req);
+    const song = state.queue.find((s) => s.id === id);
+    if (!song) throw new HttpError(404, 'That song is no longer waiting.');
+    removeSong(state, id, song.owner);
+    changed();
+    json(res, 200, {});
+  },
+
   'POST /clear': async (req, res) => {
     onlyAdmin(req);
     await readJson(req);
@@ -291,9 +301,9 @@ const routes = {
     json(res, 200, {});
   },
 
-  // Used both when a song finishes and for the Skip button.
+  // Used when a song finishes, and for the Skip buttons on the TV and the admin page.
   'POST /next': async (req, res) => {
-    if (!controlsTv(req)) throw new HttpError(403, 'Only the TV can do that.');
+    if (!controlsTv(req) && !isAdmin(req)) throw new HttpError(403, 'Only the TV or the admin can do that.');
     const { id } = await readJson(req);
     if (advance(state, id)) changed();
     json(res, 200, {});

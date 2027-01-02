@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { addSong, advance, moveSong, newState, parseVideoId, removeSong, upcoming } from '../../queue.js';
+import { addSong, advance, moveSong, newState, parseVideoId, removeSong } from '../../queue.js';
 
 const JAVA = process.env.KARAOKE_JAVA;
 const skip = !JAVA && 'run tv-app/test.sh';
@@ -50,11 +50,11 @@ test('both servers put the same evening in the same order', { skip }, () => {
     let result = null;
     if (step.op === 'new') state = newState();
     if (step.op === 'add') result = addSong(state, { videoId: 'v', title: 't', name: step.name, owner: step.owner })?.no ?? null;
-    if (step.op === 'move') result = moveSong(state, upcoming(state)[step.at]?.id, step.by);
-    if (step.op === 'remove') result = removeSong(state, upcoming(state)[step.at]?.id, step.owner);
+    if (step.op === 'move') result = moveSong(state, state.queue[step.at]?.id, step.by);
+    if (step.op === 'remove') result = removeSong(state, state.queue[step.at]?.id, step.owner);
     if (step.op === 'next') result = advance(state, step.right ? state.current?.id : 'other');
     if (step.op === 'reload') state = JSON.parse(JSON.stringify(state));
-    return { result, current: state.current?.no ?? null, queue: upcoming(state).map((song) => song.no), turn: state.turn };
+    return { result, current: state.current?.no ?? null, queue: state.queue.map((song) => song.no) };
   });
   askJava(steps).forEach((answer, i) => assert.deepEqual(answer, expected[i], `step ${i}: ${JSON.stringify(steps[i])}`));
 });

@@ -23,7 +23,7 @@
 <body>
 <form>
   <h1 class="lyric" data-text="Connect this TV"><span>Connect this TV</span></h1>
-  <label>Enter the TV code. It’s on the admin page: open <strong id="admin"></strong> on the computer running karaoke.
+  <label>Enter the TV code. It’s on the admin page, on the host’s phone or the computer running karaoke.
     <input id="code" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required autofocus>
   </label>
   <p id="message" role="alert"></p>
@@ -31,7 +31,6 @@
 </form>
 <script src="/videoke.js"></script>
 <script>
-$('admin').textContent = `localhost:${location.port}/admin`;
 const form = document.querySelector('form');
 const input = $('code');
 // Saves steering a TV remote to the button.
@@ -48,7 +47,7 @@ form.onsubmit = async (event) => {
     message.textContent = (await res.json()).error;
     input.value = '';
     input.focus();
-  } catch { message.textContent = 'Can’t reach karaoke. Check that it’s open on the computer.'; }
+  } catch { message.textContent = 'Can’t reach karaoke. Check that it’s still open.'; }
 };
 </script>
 </body>

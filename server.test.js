@@ -139,9 +139,9 @@ test('five wrong codes lock pairing', async () => {
 test('the admin passcode is chosen on the Mac, then works on any device', async () => {
   const mode = async (base, cookie = '') => {
     const html = await (await fetch(`${base}/admin`, { headers: { cookie } })).text();
-    return html.match(/^<body class="(\w+)">/m)?.[1] ?? html.match(/<title>(.*)</)[1];
+    return html.match(/^<body class="([\w ]+)">/m)?.[1] ?? html.match(/<title>(.*)</)[1];
   };
-  assert.equal(await mode(PHONE), 'wait');
+  assert.equal(await mode(PHONE), JAVA ? 'choose setup' : 'wait');
   assert.equal(await mode(MAC), 'choose');
   assert.equal((await post(PHONE, '/passcode', { passcode })).status, 403, 'a guest cannot choose it first');
   assert.equal((await post(MAC, '/passcode', { passcode: '12345' })).status, 400);
@@ -194,6 +194,27 @@ test('guests cannot rearrange the queue', async () => {
   assert.equal((await post(PHONE, '/move', { id: 'gone', by: -1 }, admin)).status, 404);
   assert.equal((await post(PHONE, '/move', { id: queue[1].id, by: -1 }, admin)).status, 200);
   assert.deepEqual((await state(PHONE)).queue.map((s) => s.name), ['Ed', 'Di']);
+});
+
+test('only the admin removes any song and skips the one playing', async () => {
+  const cy = await visit(PHONE);
+  for (const name of ['Flo', 'Gil', 'Hal']) assert.equal((await post(PHONE, '/songs', { name, link: LINK }, cy)).status, 201);
+  const { current, queue } = await state(PHONE);
+  const { id } = queue.at(-2);
+  assert.equal((await post(PHONE, '/remove', { id }, cy)).status, 403);
+  assert.equal((await post(MAC, '/remove', { id })).status, 403);
+  assert.equal((await post(PHONE, '/remove', { id }, admin)).status, 200);
+  assert.equal((await post(PHONE, '/remove', { id }, admin)).status, 404);
+  assert.equal((await post(PHONE, '/remove', { id: current.id }, admin)).status, 404);
+  const left = queue.filter((song) => song.id !== id);
+  assert.deepEqual((await state(PHONE)).queue, left);
+
+  assert.equal((await post(PHONE, '/next', { id: current.id }, cy)).status, 403);
+  // Pressed twice, it still skips one song.
+  for (let i = 0; i < 2; i++) assert.equal((await post(PHONE, '/next', { id: current.id }, admin)).status, 200);
+  const after = await state(PHONE);
+  assert.equal(after.current.id, left[0].id);
+  assert.deepEqual(after.queue, left.slice(1));
 });
 
 test('guests cannot clear the queue, and the current song keeps playing', async () => {

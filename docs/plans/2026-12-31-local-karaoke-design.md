@@ -57,10 +57,12 @@ then be the better fit.
 **Phone page**, at `http://<mac-ip>:3000`
 
 - First visit: a screen that asks for the name, then remembers it on the phone
-- QR code for a friend at the top, then the name with a Change name button
-- Paste link, Reserve song
-- Now playing and upcoming songs, updated live
-- Cancel button on the guest's own songs only
+- One minimal screen: the song playing now, the link box and Reserve song. The name at the top changes it
+- Next songs opens a full screen with the queue, and Cancel on the guest's own songs. Hidden when nothing waits
+- Share opens a sheet with the QR code
+- Pasting a link reserves it. On iPhones a Paste button does this too: the clipboard API needs https, but
+  Safari still allows `execCommand('paste')` and asks the guest. The page can't see whether anything was copied,
+  so Paste shows only after the guest left the page and came back, most likely from YouTube
 
 The look is a rented videoke machine: blue lyric screen, red number display,
 coloured buttons and a "Pa-Queue-Ka!" splash. The agreed prototype is
@@ -110,13 +112,12 @@ browser, because browsers block sound until a click and a terminal window would 
 
 ## Behaviour
 
-**Order (proposal): singers take turns.** Next up is the waiting singer whose
-last turn was longest ago. Someone who has not sung yet goes ahead of someone
-who has. Ties go to whoever added a song first. Each singer's own songs stay in
-the order they added them.
+**Order: first come, first served.** Songs play in the order they were reserved, whoever reserved
+them. Until 2027-01-02, singers took turns, but that made the song numbers look shuffled.
 
-**Host order.** Moving a song on the admin page fixes the order from the top down
-to that song. Songs below it, and new ones, keep taking turns.
+**Host order.** On the admin page, the host drags a song by its handle to move it, or swipes it left to remove it.
+With a keyboard, the arrow keys move the song and Delete removes it. Skip ends the song playing now, after a question. New songs still go to the end.
+The TV code and the address for installing on another TV open as a sheet. Titles too long for their line scroll past.
 
 **Song numbers.** Songs are numbered in the order they were reserved. Numbers start
 again at 1 when the server starts with no songs.
@@ -141,8 +142,8 @@ a temporary file and then renamed so a crash cannot leave it half-written.
 
 ## Safety
 
-- TV page, skip and ended accept requests only from the Mac itself or a paired
-  TV.
+- TV page and ended accept requests only from the Mac itself or a paired
+  TV. Skip also works for the admin.
 - Changes require a JSON body, and the Host header must be `localhost` or the
   Mac's LAN address. This stops other websites from controlling the queue.
 - Names and titles are inserted as text, never as HTML.
@@ -155,7 +156,7 @@ a temporary file and then renamed so a crash cannot leave it half-written.
 local-karaoke/
   package.json
   server.js          HTTP routes, live updates, saving
-  queue.js           link parsing and turn order
+  queue.js           link parsing and song order
   queue.test.js      queue tests, using node:test
   server.test.js     server tests
   public/
@@ -185,17 +186,18 @@ local-karaoke/
 | GET | `/code` | admin | The current TV code |
 | POST | `/code` | admin | Make a new TV code, unlock pairing |
 | POST | `/move` | admin | Move a waiting song up or down |
+| POST | `/remove` | admin | Remove any waiting song |
 | POST | `/clear` | admin | Remove every waiting song; the current one plays on |
 | GET | `/tv.apk` | everyone | The TV app, for installing on another TV |
 | GET | `/qr.svg` | everyone | QR code for the guest address |
 | GET | `/events` | everyone | Live state (server-sent events) |
 | POST | `/songs` | everyone | Add a song |
 | DELETE | `/songs/:id` | owner | Remove a song |
-| POST | `/next` | Mac, paired TV | Song finished, failed or skipped |
+| POST | `/next` | Mac, paired TV, admin | Song finished, failed or skipped |
 
 ## Build steps
 
-1. **Queue logic.** `queue.js` with tests for link formats, turn order,
+1. **Queue logic.** `queue.js` with tests for link formats, song order,
    ownership and repeated "ended" reports.
    Done when `node --test` passes.
 2. **Server.** Routes, live updates, saving, pairing, Mac-or-paired-TV checks.
