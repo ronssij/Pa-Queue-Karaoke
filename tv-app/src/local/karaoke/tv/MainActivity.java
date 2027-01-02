@@ -21,6 +21,7 @@ import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -29,7 +30,10 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
 import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.URL;
@@ -37,15 +41,19 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * Shows the Mac's TV page. Everything about the queue lives on the Mac; this app
- * only finds the Mac, keeps the screen on and lets sound start without a click.
+ * Shows the TV page of karaoke. Karaoke runs on a computer that this app finds, or on this TV itself.
+ * The app also keeps the screen on and lets sound start without a click.
  */
 public class MainActivity extends Activity {
     private static final String TAG = "karaoke";
     private static final int CHECK_MS = 3000;
     private static final int HELP_AFTER_MS = 5000;
 
+    private static final int PORT = 3000;
+    private static final String HERE = "http://localhost:" + PORT;
+
     private static Tunnel tunnel; // shared, because a restarted screen can overlap the old one
+    private static KaraokeServer server; // shared too, and runs until Android ends the app
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
@@ -128,11 +136,34 @@ public class MainActivity extends Activity {
      * at the same address needs nothing here: the page reconnects by itself.
      */
     private void keepConnected() {
+        boolean here = prefs.getBoolean("here", false); // nothing sets this yet: step 3 of the TV-only plan
         while (checker == Thread.currentThread()) {
-            String current = loaded != null ? loaded : prefs.getString("server", null);
-            String next = answers(current) ? current : firstAnswering(found);
+            String next;
+            if (here) {
+                next = runHere() ? HERE : null;
+            } else {
+                String current = loaded != null ? loaded : prefs.getString("server", null);
+                next = answers(current) ? current : firstAnswering(found);
+            }
             if (next != null && !next.equals(loaded)) ui.post(() -> open(next));
             try { Thread.sleep(CHECK_MS); } catch (InterruptedException e) { return; }
+        }
+    }
+
+    /** Starts karaoke on this TV, once. False if it can't start, which is tried again. */
+    private boolean runHere() {
+        synchronized (MainActivity.class) {
+            if (server != null) return true;
+            try {
+                KaraokeServer fresh = new KaraokeServer(PORT, getFilesDir(), getApplicationContext().getAssets()::open, new File(getPackageCodePath()));
+                fresh.start();
+                server = fresh;
+                Log.i(TAG, "karaoke runs on this TV at " + fresh.guestUrl());
+                return true;
+            } catch (IOException e) {
+                Log.w(TAG, "can't run karaoke here: " + e);
+                return false;
+            }
         }
     }
 
@@ -191,8 +222,12 @@ public class MainActivity extends Activity {
         Log.i(TAG, "opening " + server);
         loaded = server;
         ui.removeCallbacks(showHelp);
-        prefs.edit().putString("server", server).apply();
-        page = throughTunnel(server);
+        if (server.equals(HERE)) {
+            page = HERE;
+        } else {
+            prefs.edit().putString("server", server).apply();
+            page = throughTunnel(server);
+        }
         web.loadUrl(page + "/tv");
         search.setVisibility(View.GONE);
         web.setVisibility(View.VISIBLE);
@@ -235,6 +270,9 @@ public class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
                 return request.isForMainFrame() && !request.getUrl().toString().startsWith(page + "/");
             }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest request) {
+                return withoutAds(request);
+            }
             @Override public void onReceivedError(WebView v, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame()) showSearch(); // keepConnected opens it again once it answers
             }
@@ -252,6 +290,24 @@ public class MainActivity extends Activity {
             }
         });
         return view;
+    }
+
+    /** Puts adblock.js in front of YouTube's player script. Null, as in normal builds, loads the script unchanged. */
+    private WebResourceResponse withoutAds(WebResourceRequest request) {
+        Uri url = request.getUrl();
+        String path = String.valueOf(url.getPath());
+        if (!"www.youtube.com".equals(url.getHost()) || !path.startsWith("/s/player/") || !path.endsWith("/base.js")) return null;
+        try {
+            InputStream blocker = getAssets().open("adblock.js"); // missing from normal builds
+            HttpURLConnection http = (HttpURLConnection) new URL(url.toString()).openConnection();
+            http.setConnectTimeout(5000);
+            http.setReadTimeout(10000);
+            if (http.getResponseCode() != 200) return null;
+            Log.i(TAG, "ad blocker on");
+            return new WebResourceResponse("text/javascript", "utf-8", new SequenceInputStream(blocker, http.getInputStream()));
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     private View searchScreen() {

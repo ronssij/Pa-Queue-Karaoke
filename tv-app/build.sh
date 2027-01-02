@@ -1,5 +1,6 @@
 #!/bin/sh
 # Builds build/karaoke.apk with Google's build tools alone, no Gradle.
+# ADBLOCK=1 adds the experimental ad blocker. Never publish that build.
 set -eu
 cd "$(dirname "$0")"
 SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
@@ -14,7 +15,7 @@ mkdir -p build/classes "$HOME/.android"
   -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
 
 "$TOOLS/aapt2" compile --dir res -o build/res.zip
-"$TOOLS/aapt2" link -o build/unsigned.apk --manifest AndroidManifest.xml -I "$JAR" build/res.zip
+"$TOOLS/aapt2" link -o build/unsigned.apk --manifest AndroidManifest.xml -I "$JAR" -A ../public ${ADBLOCK:+-A experimental} build/res.zip
 javac -Xlint:-options --release 17 -cp "$JAR" -d build/classes $(find src -name '*.java')
 "$TOOLS/d8" --release --min-api 26 --lib "$JAR" --output build $(find build/classes -name '*.class')
 (cd build && zip -q unsigned.apk classes.dex)

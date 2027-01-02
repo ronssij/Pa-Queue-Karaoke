@@ -52,7 +52,9 @@ Needs Node 22 or later.
     npm start               # server only, then open http://localhost:3000/admin and /tv
     npm run app             # the laptop app
     npm test
+    tv-app/test.sh          # the same tests on the Java server that will run on the TV, needs a JDK
     tv-app/build.sh         # writes tv-app/build/karaoke.apk, needs the Android SDK and a JDK
+                            # ADBLOCK=1 adds an experimental ad blocker: against YouTube's terms, never in a release
     npm run installers      # writes the .dmg and .exe to desktop/dist; build the TV app first, it is included
 
 `npm start` keeps its queue and passcode in `data/`. Forgot the passcode? Delete `data/passcode.json` and restart. Delete
