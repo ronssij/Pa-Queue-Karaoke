@@ -96,6 +96,7 @@ public class MainActivity extends Activity {
     private String page = "";       // the same Mac, as the web view reaches it
     private volatile Thread checker;
     private boolean held; // Back is being held down
+    private boolean trimmed; // Android took memory back while the app was away
 
     @Override
     protected void onCreate(Bundle state) {
@@ -119,6 +120,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        // The web view often stays blank after that, so start with a new one. The song playing now starts again.
+        if (trimmed) { recreate(); return; }
         web.onResume();
         synchronized (MainActivity.class) { if (server != null) server.reopened(); }
         if (isAnswered()) connect();
@@ -155,6 +158,12 @@ public class MainActivity extends Activity {
         web.onPause(); // silences the song when leaving the app
         CookieManager.getInstance().flush(); // the pairing
         super.onStop();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_BACKGROUND) trimmed = true;
     }
 
     @Override
